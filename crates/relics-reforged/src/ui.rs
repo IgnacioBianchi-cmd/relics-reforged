@@ -936,9 +936,8 @@ impl Menu {
     }
 
     /// Con la forja abierta: el cursor del juego donde está el mouse, salvo que lo último que se
-    /// usó sea el teclado o el mando (como en los menús del juego). El de Windows lo maneja el
-    /// juego y suele esconderlo al rato, porque con la forja abierta ve el mouse quieto: el log
-    /// anota cuándo se ve y cuándo no.
+    /// usó sea el teclado o el mando (como en los menús del juego). El de Windows se esconde (ver
+    /// [`crate::cursor::hide_windows_cursor`]); el log anota si igual se ve.
     fn draw_cursor(&mut self, ui: &Ui) {
         let showing = crate::cursor::windows_cursor_showing();
         if showing.is_some() && showing != self.windows_cursor {
@@ -2985,6 +2984,7 @@ impl ImguiRenderLoop for Menu {
                 self.reset_selection();
             }
             crate::input_block::set_menu_open(false);
+            crate::cursor::hide_windows_cursor(false);
             return;
         }
         self.close_rites_step();
@@ -3027,6 +3027,7 @@ impl ImguiRenderLoop for Menu {
         // Con la forja abierta, el juego no recibe teclado ni mouse (ver `input_block`).
         let open = self.visible.load(Ordering::Relaxed);
         crate::input_block::set_menu_open(open);
+        crate::cursor::hide_windows_cursor(open);
         match (self.was_visible.swap(open, Ordering::Relaxed), open) {
             (false, true) => {
                 crate::sound::open();

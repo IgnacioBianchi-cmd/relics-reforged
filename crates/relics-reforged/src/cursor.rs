@@ -4,8 +4,12 @@
 //! al rato esconde el cursor de Windows; el de la forja lo dibuja la DLL. Es la flecha que trae
 //! `nightreign.exe` como recurso (grupo de cursores 101: 32x32, 32 bits con alfa, punta en 0,0):
 //! se lee del ejecutable ya cargado, así que el mod no reparte imágenes del juego.
+//!
+//! El de Windows se esconde mientras la forja está abierta ([`hide_windows_cursor`]): sin eso se
+//! veían los dos hasta que el juego escondía el suyo.
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Imagen RGBA del cursor y su punto activo (la punta), en píxeles.
 pub struct CursorImage {
@@ -27,6 +31,25 @@ extern "system" {
 extern "system" {
     fn GetCursorInfo(info: *mut CursorInfo) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
+    fn GetForegroundWindow() -> *mut c_void;
+    fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+    fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, value: isize) -> isize;
+    fn CallWindowProcW(
+        prev: usize,
+        hwnd: *mut c_void,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize;
+    fn SetCursor(cursor: *mut c_void) -> *mut c_void;
+    fn GetCursorPos(point: *mut [i32; 2]) -> i32;
+    fn SetCursorPos(x: i32, y: i32) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcessId() -> u32;
 }
 
 #[repr(C)]
@@ -141,6 +164,85 @@ pub fn system_size() -> f32 {
     }
 }
 
+/// Esconder el cursor de Windows (la forja está abierta).
+static HIDE: AtomicBool = AtomicBool::new(false);
+/// Procedimiento de la ventana del juego al que se le pasan los mensajes (0: sin instalar).
+static PREV_PROC: AtomicUsize = AtomicUsize::new(0);
+
+/// Llamar en cada frame: con `true`, el cursor de Windows no se ve sobre la ventana del juego.
+///
+/// Windows pide la forma del cursor a la ventana con `WM_SETCURSOR` cada vez que se mueve el
+/// mouse; con la forja abierta la DLL contesta "ninguno" antes que el juego. La primera vez se
+/// engancha el procedimiento de la ventana del juego (la que está en primer plano, que es del
+/// proceso), por encima del de hudhook. Al abrir la forja se reubica el mouse en su lugar para
+/// que Windows vuelva a preguntar sin esperar a que se mueva.
+pub fn hide_windows_cursor(hide: bool) {
+    if HIDE.swap(hide, Ordering::Relaxed) == hide {
+        return;
+    }
+    if hide && PREV_PROC.load(Ordering::Relaxed) == 0 && !install() {
+        return;
+    }
+    if hide {
+        let mut p = [0i32; 2];
+        // SAFETY: funciones de user32; GetCursorPos escribe en nuestro buffer.
+        unsafe {
+            if GetCursorPos(&mut p) != 0 {
+                SetCursorPos(p[0], p[1]);
+            }
+        }
+    }
+}
+
+fn install() -> bool {
+    const GWLP_WNDPROC: i32 = -4;
+    // SAFETY: funciones de user32 sobre una ventana de este proceso; el procedimiento nuevo
+    // pasa todo lo que no es WM_SETCURSOR al anterior, que se guarda antes de recibir mensajes
+    // (los mensajes de la ventana se procesan en el hilo de la ventana, después del cambio).
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        if hwnd.is_null() {
+            return false;
+        }
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != GetCurrentProcessId() {
+            // El juego no está en primer plano: se reintenta en el próximo frame.
+            HIDE.store(false, Ordering::Relaxed);
+            return false;
+        }
+        // El anterior se guarda antes del cambio: la ventana puede recibir un mensaje enseguida.
+        let current = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        if current == 0 {
+            HIDE.store(false, Ordering::Relaxed);
+            crate::log_event("Cursor: no pude enganchar la ventana del juego");
+            return false;
+        }
+        PREV_PROC.store(current as usize, Ordering::Relaxed);
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wnd_proc as *const () as isize);
+        if prev != 0 && prev != current {
+            PREV_PROC.store(prev as usize, Ordering::Relaxed);
+        }
+    }
+    crate::log_event("Cursor: el de Windows se esconde con la forja abierta");
+    true
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: *mut c_void,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    const WM_SETCURSOR: u32 = 0x0020;
+    const HTCLIENT: isize = 1;
+    if msg == WM_SETCURSOR && lparam & 0xFFFF == HTCLIENT && HIDE.load(Ordering::Relaxed) {
+        SetCursor(std::ptr::null_mut());
+        return 1;
+    }
+    CallWindowProcW(PREV_PROC.load(Ordering::Relaxed), hwnd, msg, wparam, lparam)
+}
+
 /// Si el cursor de Windows se ve (`None` si no se pudo saber).
 pub fn windows_cursor_showing() -> Option<bool> {
     let mut info = CursorInfo {
@@ -150,7 +252,8 @@ pub fn windows_cursor_showing() -> Option<bool> {
         pos: [0; 2],
     };
     // SAFETY: estructura nuestra con `size` inicializado.
-    (unsafe { GetCursorInfo(&mut info) } != 0).then_some(info.flags & 1 != 0)
+    (unsafe { GetCursorInfo(&mut info) } != 0)
+        .then_some(info.flags & 1 != 0 && !info.cursor.is_null())
 }
 
 #[cfg(test)]
