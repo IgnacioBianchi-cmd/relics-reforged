@@ -106,7 +106,27 @@ pub fn game_cursor() -> Result<CursorImage, String> {
         .map(|(_, _, id)| id)
         .ok_or("el grupo de cursores no tiene imágenes de 32 bits")?;
     let data = resource(RT_CURSOR, id).ok_or(format!("falta el cursor {id}"))?;
-    parse_cursor(data)
+    let mut cursor = parse_cursor(data)?;
+    solidify(&mut cursor.rgba);
+    Ok(cursor)
+}
+
+/// Fondo de Relic Rites alrededor de la grilla (RGB), medido en una grabación a 1080p.
+const RITES_BG: [u32; 3] = [13, 15, 24];
+
+/// La flecha como se ve en Relic Rites, pero casi opaca. El relleno es 75-85 % opaco: el juego
+/// la muestra sobre un fondo casi negro y se ve más oscura; sobre los paneles más claros de la
+/// forja se veía más clara y transparente. El color se mezcla con [`RITES_BG`] según el alfa
+/// original y el alfa sube con `1 - (1 - a)²` (el relleno queda en ~96 %, los bordes suaves).
+fn solidify(rgba: &mut [u8]) {
+    for p in rgba.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        for (c, bg) in p[..3].iter_mut().zip(RITES_BG) {
+            *c = ((*c as u32 * a + bg * (255 - a) + 127) / 255) as u8;
+        }
+        let t = 255 - a;
+        p[3] = (255 - t * t / 255) as u8;
+    }
 }
 
 /// Un recurso RT_CURSOR: punto activo (2 × u16) y un DIB de 32 bits (BITMAPINFOHEADER, alto
@@ -281,6 +301,16 @@ mod tests {
             c.rgba,
             [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn solidify_darkens_and_raises_alpha() {
+        let mut px = [0, 0, 0, 0, 255, 255, 255, 204, 200, 100, 50, 255];
+        solidify(&mut px);
+        assert_eq!([px[3], px[7], px[11]], [0, 245, 255]);
+        // Al 80 %, el blanco toma un 20 % del fondo; el opaco no cambia.
+        assert_eq!(&px[4..7], &[207, 207, 209]);
+        assert_eq!(&px[8..11], &[200, 100, 50]);
     }
 
     #[test]
