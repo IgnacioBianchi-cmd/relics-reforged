@@ -817,6 +817,32 @@ struct Menu {
     last_refresh: Mutex<Option<std::time::Instant>>,
     /// Cerrando Relic Rites después de forjar.
     closing_rites: Option<CloseRites>,
+    /// El cursor del juego, ya en la GPU. Con `None` (no se pudo leer), ImGui dibuja el suyo.
+    cursor: Option<GameCursor>,
+    /// Ya se intentó leer y subir el cursor del juego.
+    cursor_tried: bool,
+    /// Si el cursor de Windows se veía la última vez que se miró con la forja abierta (para el
+    /// log).
+    windows_cursor: Option<bool>,
+}
+
+/// El cursor del juego subido a la GPU.
+struct GameCursor {
+    texture: imgui::TextureId,
+    size: [f32; 2],
+    hotspot: [f32; 2],
+}
+
+impl GameCursor {
+    /// Lo dibuja encima de todo, con la punta en `pos`, del tamaño de los cursores de Windows.
+    fn draw(&self, ui: &Ui, pos: [f32; 2]) {
+        let k = crate::cursor::system_size() / self.size[0].max(1.0);
+        let min = [pos[0] - self.hotspot[0] * k, pos[1] - self.hotspot[1] * k];
+        let max = [min[0] + self.size[0] * k, min[1] + self.size[1] * k];
+        ui.get_foreground_draw_list()
+            .add_image(self.texture, min, max)
+            .build();
+    }
 }
 
 impl Menu {
@@ -903,6 +929,36 @@ impl Menu {
             was_visible: AtomicBool::new(false),
             last_refresh: Mutex::new(None),
             closing_rites: None,
+            cursor: None,
+            cursor_tried: false,
+            windows_cursor: None,
+        }
+    }
+
+    /// Con la forja abierta: el cursor del juego donde está el mouse, salvo que lo último que se
+    /// usó sea el teclado o el mando (como en los menús del juego). El de Windows lo maneja el
+    /// juego y suele esconderlo al rato, porque con la forja abierta ve el mouse quieto: el log
+    /// anota cuándo se ve y cuándo no.
+    fn draw_cursor(&mut self, ui: &Ui) {
+        let showing = crate::cursor::windows_cursor_showing();
+        if showing.is_some() && showing != self.windows_cursor {
+            let pos = ui.io().mouse_pos;
+            crate::log_event(&format!(
+                "Forja: el cursor de Windows {} (mouse en {:.0}, {:.0}; el de la forja: {})",
+                if showing == Some(true) { "se ve" } else { "está escondido" },
+                pos[0],
+                pos[1],
+                if self.cursor.is_some() { "el del juego" } else { "el de ImGui" },
+            ));
+            self.windows_cursor = showing;
+        }
+        let Some(cursor) = &self.cursor else {
+            return;
+        };
+        let pos = ui.io().mouse_pos;
+        let valid = pos.iter().all(|v| v.is_finite() && *v > -1e6);
+        if valid && !self.nav().active {
+            cursor.draw(ui, pos);
         }
     }
 
@@ -2964,6 +3020,9 @@ impl ImguiRenderLoop for Menu {
         }
         if self.visible.load(Ordering::Relaxed) {
             self.draw(ui);
+            self.draw_cursor(ui);
+        } else {
+            self.windows_cursor = None;
         }
         // Con la forja abierta, el juego no recibe teclado ni mouse (ver `input_block`).
         let open = self.visible.load(Ordering::Relaxed);
@@ -2993,8 +3052,37 @@ impl ImguiRenderLoop for Menu {
         ctx: &mut imgui::Context,
         render_context: &'a mut dyn hudhook::RenderContext,
     ) {
-        // Con el menú abierto, ImGui dibuja su propio cursor (el juego suele esconder el de Windows).
-        ctx.io_mut().mouse_draw_cursor = self.visible.load(Ordering::Relaxed);
+        // Con el menú abierto se dibuja el cursor del juego (ver `draw_cursor`): el juego suele
+        // esconder el de Windows. Si no se pudo leer, ImGui dibuja el suyo.
+        if !self.cursor_tried {
+            self.cursor_tried = true;
+            let loaded = crate::cursor::game_cursor().and_then(|c| {
+                render_context
+                    .load_texture(&c.rgba, c.width, c.height)
+                    .map(|texture| GameCursor {
+                        texture,
+                        size: [c.width as f32, c.height as f32],
+                        hotspot: [c.hotspot[0] as f32, c.hotspot[1] as f32],
+                    })
+                    .map_err(|e| format!("no pude subir la textura: {e:?}"))
+            });
+            match loaded {
+                Ok(c) => {
+                    crate::log_event(&format!(
+                        "Cursor del juego leído ({:.0}x{:.0}; Windows usa {:.0} px)",
+                        c.size[0],
+                        c.size[1],
+                        crate::cursor::system_size()
+                    ));
+                    self.cursor = Some(c);
+                }
+                Err(e) => crate::log_event(&format!(
+                    "Cursor del juego: {e}; la forja usa el de ImGui"
+                )),
+            }
+        }
+        ctx.io_mut().mouse_draw_cursor =
+            self.visible.load(Ordering::Relaxed) && self.cursor.is_none();
         // Cambió la resolución: fuentes y estilo se regeneran a la nueva escala, así el texto se
         // ve nítido y del mismo tamaño relativo que la interfaz del juego. La textura anterior
         // queda en la GPU (hudhook no las libera); solo pasa al cambiar la resolución.

@@ -16,6 +16,7 @@
 #[cfg(feature = "dev")]
 mod commands;
 mod config;
+mod cursor;
 mod forge;
 mod game;
 /// Mandos por HID: sin confirmar que el juego los lea así; solo se instala en desarrollo (sin el
