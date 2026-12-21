@@ -1,8 +1,12 @@
 //! Lectura de los params directamente del `regulation.bin` del juego, sin CSV exportados.
 //!
-//! `regulation.bin` = AES-256-CBC (IV en los primeros 16 bytes) → DCX con ZSTD → BND4 con un
-//! archivo PARAM por cada tabla. De los PARAM se leen solo los campos que usa el motor, con los
-//! offsets de los paramdefs de Nightreign (los de Smithbox, `Assets/PARAM/NR/Defs`).
+//! `regulation.bin` = AES-256-CBC (IV en los primeros 16 bytes) → DCX → BND4 con un archivo PARAM
+//! por cada tabla. El del juego viene con ZSTD; algunos mods (Daybreak, ex More Map Variations,
+//! desde 2.1.9) lo guardan con Oodle Kraken (`KRAK`), que acá no se descomprime: para esos, quien
+//! tenga Oodle descomprime el DCX y llama a [`GameData::from_bnd`].
+//!
+//! De los PARAM se leen solo los campos que usa el motor, con los offsets de los paramdefs de
+//! Nightreign (los de Smithbox, `Assets/PARAM/NR/Defs`).
 //!
 //! Los nombres de efectos y reliquias no están en los params (están en los textos del juego):
 //! acá quedan vacíos.
@@ -90,6 +94,14 @@ pub fn decrypt(raw: &[u8]) -> Result<Vec<u8>, RegulationError> {
         out.extend(block.iter().zip(prev).map(|(a, b)| a ^ b));
     }
     Ok(out)
+}
+
+/// Compresión de un DCX (`ZSTD`, `KRAK`...), o `None` si no es un DCX.
+pub fn dcx_compression(dcx: &[u8]) -> Option<&[u8]> {
+    if dcx.get(0..4) != Some(b"DCX\0") || dcx.get(0x24..0x28) != Some(b"DCP\0") {
+        return None;
+    }
+    dcx.get(0x28..0x2C)
 }
 
 /// Descomprime un DCX con ZSTD (el formato de Nightreign).
@@ -203,10 +215,14 @@ const FILTER_GROUP_ROW: usize = 0x20;
 const FILTER_FAMILY_ROW: usize = 0x14;
 
 impl GameData {
-    /// Arma los datos del motor desde `regulation.bin` (sin nombres).
+    /// Arma los datos del motor desde `regulation.bin` con ZSTD (sin nombres).
     pub fn from_regulation(raw: &[u8]) -> Result<GameData, RegulationError> {
-        let bnd = decompress_dcx(&decrypt(raw)?)?;
-        let files = bnd4_files(&bnd)?;
+        GameData::from_bnd(&decompress_dcx(&decrypt(raw)?)?)
+    }
+
+    /// Arma los datos del motor desde el BND4 ya descifrado y descomprimido (sin nombres).
+    pub fn from_bnd(bnd: &[u8]) -> Result<GameData, RegulationError> {
+        let files = bnd4_files(bnd)?;
         let find = |name: &str| -> Result<&[u8], RegulationError> {
             files
                 .iter()

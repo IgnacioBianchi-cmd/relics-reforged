@@ -372,6 +372,20 @@ fn log_hits(log: &mut Log, base: usize) {
     }
 }
 
+/// `regulation.bin` → datos del motor. El del juego viene con ZSTD; el de Daybreak (desde 2.1.9),
+/// con Oodle Kraken, que se descomprime con la `oo2core_9_win64.dll` del juego.
+fn read_regulation(raw: &[u8], game_dir: &Path) -> Result<GameData, String> {
+    use relic_rules::regulation::{dcx_compression, decompress_dcx, decrypt};
+    let dcx = decrypt(raw).map_err(|e| e.to_string())?;
+    let bnd = if dcx_compression(&dcx) == Some(b"KRAK") {
+        nr_assets::decompress_dcx(game_dir, &dcx)
+            .map_err(|e| format!("regulation.bin con Oodle: {e}"))?
+    } else {
+        decompress_dcx(&dcx).map_err(|e| e.to_string())?
+    };
+    GameData::from_bnd(&bnd).map_err(|e| e.to_string())
+}
+
 /// Params desde el `regulation.bin` del juego (junto a `nightreign.exe`). Si en desarrollo
 /// aparece `data/export` (subiendo desde la carpeta de la DLL), de ahí se toman solo los nombres.
 fn load_game_data(dll_path: &Path, log: &mut Log) -> Option<GameData> {
@@ -380,7 +394,7 @@ fn load_game_data(dll_path: &Path, log: &mut Log) -> Option<GameData> {
     #[cfg_attr(not(feature = "dev"), allow(unused_mut))]
     let mut data = match std::fs::read(&regulation)
         .map_err(|e| e.to_string())
-        .and_then(|raw| GameData::from_regulation(&raw).map_err(|e| e.to_string()))
+        .and_then(|raw| read_regulation(&raw, exe.parent().unwrap_or(Path::new("."))))
     {
         Ok(d) => d,
         Err(e) => {
