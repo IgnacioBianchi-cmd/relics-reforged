@@ -39,7 +39,7 @@ All of this is tested in game unless noted. Details of each test are in
 | Save backup before the first forge of each session; forge record in `%APPDATA%\RelicsReforged` | ✔ |
 | Notice when the game version isn't supported (the mod turns itself off) | ✔ |
 | Seamless Co-op, also with players without the mod | ✔ |
-| Mods that change relics through their own `regulation.bin` (More Map Variations) | ✔ offline and on its online server |
+| Mods that change relics through their own `regulation.bin` (Daybreak, formerly More Map Variations; also its Oodle-compressed `regulation.bin` since 2.1.9) | ✔ offline (Daybreak 2.1.9); on its online server, tested with 2.1.8 |
 | Install with ME3 Manager, the player's own me3 profile or the standalone profile | ✔ |
 
 ## Layout
