@@ -1401,7 +1401,7 @@ impl Menu {
         // ≈ 338 ("Ritos de reliquias") a 1080p.
         {
             let _f = self.prompt_font.map(|f| ui.push_font(f.0));
-            let title = tr("Forja de reliquias", "Relic Forge");
+            let title = tr("Forja de reliquias", "Forge Relics");
             let slash_x = match relic_rules::lang::get() {
                 relic_rules::lang::Lang::Es => 365.0,
                 relic_rules::lang::Lang::En => 290.0,
