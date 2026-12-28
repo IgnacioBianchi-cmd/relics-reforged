@@ -327,6 +327,7 @@ dependencies = [
  "aes",
  "num-bigint",
  "png",
+ "relic-rules",
  "texture2ddecoder",
 ]
 

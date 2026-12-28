@@ -303,6 +303,13 @@ Encontrado con `snap` (diferencias de memoria antes y después de cada acción e
 - **En línea** (servidor de Daybreak, con un amigo, 2026-12-21 a 23, con el perfil del launcher + la DLL pública): funcionó bien, según el autor.
 - **Crashes en esas sesiones, sin causa confirmada.** El visor de eventos tiene cuatro, los cuatro dentro de `nightreign.exe` y ninguno en la DLL del mod: `nr+214E298` dos veces (`DL_PANIC`: el juego detecta un estado inválido y se cierra a propósito), `nr+2209B7F` (un puntero roto en un árbol del juego) y `nr+1949A2F` (escritura en un buffer inválido). `nr+214E298` ya había salido el 2026-11-09 y el 2026-11-12, con MMV. Todas esas sesiones tenían también el mod cargado, así que esto no alcanza para culpar a uno ni a otro: falta jugar Daybreak sin la DLL y ver si se repiten las mismas direcciones.
 
+### Idiomas (2026-12-28)
+
+- Los textos de todos los idiomas están en los `data*.bdt`, en `/msg/<idioma>/menu_dlc01.msgbnd.dcx` e `item_dlc01.msgbnd.dcx` (BND4 con FMG): `engus`, `spaar`, `zhocn`, `jpnjp`, `korkr`, `rusru`, `porbr`, `polpl`... Los `menu` e `item` sin `_dlc01` no existen. Se vuelcan con el ejemplo `textos` de `nr-assets`.
+- El idioma del juego sale del nombre del efecto 7000302: "Strength +3", "Fuerza", "力气＋３", "筋力＋３", "근력+3", "Сила +3", "Força +3".
+- ImGui solo dibuja las letras de su atlas (por defecto, latín 1): con el juego en chino, japonés, coreano, ruso o polaco, los nombres habrían salido con "?". `fonts.rs` carga las letras que aparecen en los nombres del juego y en los textos del mod, con fuentes de Windows.
+- Sin probar en el juego: los idiomas nuevos. La barra "/" del título está calculada, no medida, y el botón "Forjar reliquias" va en la posición de reserva (arriba de la barra, a la derecha).
+
 ### Cómo se publican los mods DLL de Nightreign (2026-11-17)
 
 Relevado en Nexus (Seamless Co-op, ME3 Manager, Storm Control, Boss Arena, FPS Unlocker, UnlockTheFps, NightreignGG Connector, Always Perfect Deflect), en la documentación de me3 y en el código de ME3 Manager (`mod_installer.py`):

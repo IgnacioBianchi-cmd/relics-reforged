@@ -13,7 +13,7 @@ modo BBCode).
 | Versión | 1.0.0 |
 | Autor | Ignacio |
 | Categoría | QoL. Las de Nightreign son Armour, Elden Right Nightreign, Gameplay, Miscellaneous, QoL y Skins. Gameplay agrupa mods que cambian las partidas (combate, escalado, movesets) y Miscellaneous es el cajón de sastre; este no toca las partidas, recorta el farmeo de reliquias con un costo, como Free Reign (volver a pelear jefes desde la Roundtable), que también está en QoL |
-| Idioma | English (la página y el README, solo en inglés; el mod habla inglés y español) |
+| Idioma | English (la página y el README, solo en inglés; el mod habla inglés, español, chino simplificado, japonés, coreano, ruso y portugués de Brasil) |
 | Contenido para adultos | No |
 | Declaración de IA | AI-Generated Content: es obligatoria, y con esta opción Nexus no pide explicarlo en la descripción (AI Assisted sí pide el detalle). https://help.nexusmods.com/article/180-ai-policy-changes-2026 |
 
@@ -57,7 +57,7 @@ instalarlo como mod DLL. Los dos salen de `powershell -File tools/package.ps1`.
 - First release: effect transfer between relics in Relic Rites, with preview, double confirmation, forge limits and save backups.
 - In-game menu in the style of the game, with search, filter, sorting, icons and sounds from the game.
 - Mouse, keyboard and controller (Steam Input) support; the game doesn't receive inputs while the forge is open.
-- English and Spanish.
+- English, Spanish, Simplified Chinese, Japanese, Korean, Russian and Brazilian Portuguese.
 - Settings file (relics_reforged.ini): open key and button, sacrifices, points, murk, forge limit, language and save backups.
 - Regular DLL mod layout (ME3 Manager, your own me3 profile, Seamless Co-op) and an optional standalone me3 profile.
 

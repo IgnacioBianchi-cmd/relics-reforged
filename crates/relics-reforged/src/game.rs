@@ -91,8 +91,8 @@ impl RefPlace {
     pub fn label(&self) -> String {
         match self {
             RefPlace::Equipped(_) => tr("equipada", "equipped").into(),
-            RefPlace::Preset(i, name) if name.trim().is_empty() => format!("preset {}", i + 1),
-            RefPlace::Preset(_, name) => format!("preset \"{name}\""),
+            RefPlace::Preset(i, name) if name.trim().is_empty() => format!("{} {}", tr("preset", "preset"), i + 1),
+            RefPlace::Preset(_, name) => format!("{} \"{name}\"", tr("preset", "preset")),
             RefPlace::Vessel(_) => tr("recipiente", "vessel").into(),
         }
     }

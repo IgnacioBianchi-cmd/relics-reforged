@@ -15,7 +15,7 @@
 
 use std::fmt;
 
-use crate::lang::{self, tr, Lang};
+use crate::lang::{tr, trf};
 
 use crate::data::{EffectId, GameData, ItemId};
 use crate::relic::{relic_kind, Relic, RelicKind, Slot};
@@ -56,54 +56,41 @@ pub enum Violation {
 
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let es = lang::get() == Lang::Es;
-        match self {
-            Violation::UnknownRelicType(id) if es => {
-                write!(f, "tipo de reliquia desconocido ({id})")
-            }
-            Violation::UnknownRelicType(id) => write!(f, "unknown relic type ({id})"),
-            Violation::NotRandom(id) if es => write!(f, "la reliquia {id} tiene efectos fijos"),
-            Violation::NotRandom(id) => write!(f, "relic {id} has fixed effects"),
-            Violation::WrongEffectCount { expected, found } if es => write!(
-                f,
-                "esta reliquia lleva {expected} efecto(s) y tiene {found}"
+        let text = match self {
+            Violation::UnknownRelicType(id) => trf(
+                "tipo de reliquia desconocido ({id})",
+                "unknown relic type ({id})",
+                &[("id", id)],
             ),
-            Violation::WrongEffectCount { expected, found } => {
-                write!(f, "this relic takes {expected} effect(s) and has {found}")
-            }
-            Violation::GapInSlots => write!(
-                f,
-                "{}",
-                tr(
-                    "hay un slot vacío entre efectos",
-                    "there is an empty slot between effects"
-                )
+            Violation::NotRandom(id) => trf(
+                "la reliquia {id} tiene efectos fijos",
+                "relic {id} has fixed effects",
+                &[("id", id)],
             ),
-            Violation::CurseWithoutEffect { slot } if es => {
-                write!(f, "el slot {} tiene maldición pero no efecto", slot + 1)
-            }
-            Violation::CurseWithoutEffect { slot } => {
-                write!(f, "slot {} has a curse but no effect", slot + 1)
-            }
-            Violation::UnknownEffect(id) if es => write!(f, "efecto desconocido ({id})"),
-            Violation::UnknownEffect(id) => write!(f, "unknown effect ({id})"),
-            Violation::DuplicateEffect { effect, name } if es => {
-                write!(f, "\"{}\" está repetido", label(*effect, name))
-            }
-            Violation::DuplicateEffect { effect, name } => {
-                write!(f, "\"{}\" is repeated", label(*effect, name))
-            }
-            Violation::CompatibilityClash {
-                a,
-                b,
-                a_name,
-                b_name,
-                ..
-            } if es => write!(
-                f,
-                "\"{}\" y \"{}\" no pueden ir juntos en una reliquia (son variantes del mismo efecto)",
-                label(*a, a_name),
-                label(*b, b_name)
+            Violation::WrongEffectCount { expected, found } => trf(
+                "esta reliquia lleva {expected} efecto(s) y tiene {found}",
+                "this relic takes {expected} effect(s) and has {found}",
+                &[("expected", expected), ("found", found)],
+            ),
+            Violation::GapInSlots => tr(
+                "hay un slot vacío entre efectos",
+                "there is an empty slot between effects",
+            )
+            .into(),
+            Violation::CurseWithoutEffect { slot } => trf(
+                "el slot {slot} tiene maldición pero no efecto",
+                "slot {slot} has a curse but no effect",
+                &[("slot", &(slot + 1))],
+            ),
+            Violation::UnknownEffect(id) => trf(
+                "efecto desconocido ({id})",
+                "unknown effect ({id})",
+                &[("id", id)],
+            ),
+            Violation::DuplicateEffect { effect, name } => trf(
+                "\"{name}\" está repetido",
+                "\"{name}\" is repeated",
+                &[("name", &label(*effect, name))],
             ),
             Violation::CompatibilityClash {
                 a,
@@ -111,47 +98,28 @@ impl fmt::Display for Violation {
                 a_name,
                 b_name,
                 ..
-            } => write!(
-                f,
-                "\"{}\" and \"{}\" can't be on the same relic (they are variants of the same effect)",
-                label(*a, a_name),
-                label(*b, b_name)
+            } => trf(
+                "\"{a}\" y \"{b}\" no pueden ir juntos en una reliquia (son variantes del mismo efecto)",
+                "\"{a}\" and \"{b}\" can't be on the same relic (they are variants of the same effect)",
+                &[("a", &label(*a, a_name)), ("b", &label(*b, b_name))],
             ),
-            Violation::NotInPool { effect, name } => {
-                let name = if name.is_empty() {
-                    effect.to_string()
-                } else {
-                    name.clone()
-                };
-                if es {
-                    write!(
-                        f,
-                        "\"{name}\" no puede salir en este tipo de reliquia: sus tablas de efectos no lo incluyen (hay reliquias con el mismo nombre de una versión anterior, sin los efectos de los personajes nuevos)"
-                    )
-                } else {
-                    write!(
-                        f,
-                        "\"{name}\" can't roll on this type of relic: its effect tables don't include it (some relics with the same name are an older version, without the newer characters' effects)"
-                    )
-                }
-            }
-            Violation::NoValidAssignment => write!(
-                f,
-                "{}",
-                tr(
-                    "esta combinación de efectos no puede salir en este tipo de reliquia",
-                    "this combination of effects can't roll on this type of relic"
-                )
+            Violation::NotInPool { effect, name } => trf(
+                "\"{name}\" no puede salir en este tipo de reliquia: sus tablas de efectos no lo incluyen (hay reliquias con el mismo nombre de una versión anterior, sin los efectos de los personajes nuevos)",
+                "\"{name}\" can't roll on this type of relic: its effect tables don't include it (some relics with the same name are an older version, without the newer characters' effects)",
+                &[("name", &label(*effect, name))],
             ),
-            Violation::WrongOrder => write!(
-                f,
-                "{}",
-                tr(
-                    "los efectos no están en el orden del juego",
-                    "the effects are not in the game's order"
-                )
-            ),
-        }
+            Violation::NoValidAssignment => tr(
+                "esta combinación de efectos no puede salir en este tipo de reliquia",
+                "this combination of effects can't roll on this type of relic",
+            )
+            .into(),
+            Violation::WrongOrder => tr(
+                "los efectos no están en el orden del juego",
+                "the effects are not in the game's order",
+            )
+            .into(),
+        };
+        f.write_str(&text)
     }
 }
 

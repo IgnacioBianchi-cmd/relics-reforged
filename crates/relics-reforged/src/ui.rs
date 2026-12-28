@@ -14,11 +14,12 @@ use hudhook::hooks::dx12::ImguiDx12Hooks;
 use hudhook::imgui::{self, Condition, Key, Ui};
 use hudhook::windows::Win32::Foundation::HINSTANCE;
 use hudhook::{Hudhook, ImguiRenderLoop, MessageFilter};
-use relic_rules::lang::tr;
+use relic_rules::lang::{tr, trf};
 use relic_rules::{relic_kind, EffectId, GameData, Relic, RelicKind};
 
 use nr_assets::IconAtlas;
 
+use crate::fonts::Fonts;
 use crate::forge::{self, Order};
 use crate::game::{is_favorite, Game};
 
@@ -359,7 +360,7 @@ impl View {
 }
 
 /// Escala de la interfaz para una pantalla (la de `View`), con un mínimo para que el texto se lea.
-fn ui_scale(display: [f32; 2]) -> f32 {
+pub(crate) fn ui_scale(display: [f32; 2]) -> f32 {
     let [w, h] = display;
     (h.min(w * 9.0 / 16.0) / 1080.0).max(0.5)
 }
@@ -371,13 +372,6 @@ static UI_SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000); // 1.0
 /// Una medida en píxeles a 1080p, en la resolución actual.
 fn px(v: f32) -> f32 {
     v * f32::from_bits(UI_SCALE.load(Ordering::Relaxed))
-}
-
-/// Archivos de fuente cargados al iniciar (viven todo el proceso).
-#[derive(Default, Clone, Copy)]
-struct FontFiles {
-    regular: Option<&'static [u8]>,
-    bold: Option<&'static [u8]>,
 }
 
 /// Un control al estilo del juego: la tecla (su glifo, si está en los íconos) y el texto al
@@ -541,6 +535,7 @@ fn control_prompt(
 
 /// Parte un texto en líneas que entren en `width` (corta por palabras).
 fn wrap_text(ui: &Ui, text: &str, width: f32) -> Vec<String> {
+    let fits = |s: &str| ui.calc_text_size(s)[0] <= width;
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split(' ') {
@@ -549,10 +544,25 @@ fn wrap_text(ui: &Ui, text: &str, width: f32) -> Vec<String> {
         } else {
             format!("{current} {word}")
         };
-        if !current.is_empty() && ui.calc_text_size(&candidate)[0] > width {
+        if fits(&candidate) {
+            current = candidate;
+        } else if fits(word) {
             lines.push(std::mem::replace(&mut current, word.to_string()));
         } else {
-            current = candidate;
+            // Chino y japonés no separan las palabras con espacios: se corta por letra.
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            for c in word.chars() {
+                current.push(c);
+                if !fits(&current) {
+                    current.pop();
+                    if !current.is_empty() {
+                        lines.push(std::mem::take(&mut current).trim_end().to_string());
+                    }
+                    current.push(c);
+                }
+            }
         }
     }
     lines.push(current);
@@ -785,7 +795,7 @@ struct Menu {
     title_font: Option<TitleFont>,
     prompt_font: Option<TitleFont>,
     /// Archivos de las fuentes (Palatino o Georgia, normal y negrita), para regenerarlas.
-    font_files: FontFiles,
+    fonts: Fonts,
     /// Escala con la que están generadas las fuentes y el estilo (ver `View`).
     font_scale: f32,
     /// Estilo a 1080p, antes de escalarlo.
@@ -847,27 +857,15 @@ impl GameCursor {
 impl Menu {
     /// Regenera las fuentes y el estilo a la escala `s` (1.0 = 1080p). No sube la textura.
     fn build_fonts(&mut self, ctx: &mut imgui::Context, s: f32) {
-        let source = |data: &'static [u8], size_pixels: f32| imgui::FontSource::TtfData {
-            data,
-            size_pixels,
-            config: Some(imgui::FontConfig {
-                oversample_h: 2,
-                ..Default::default()
-            }),
-        };
         let fonts = ctx.fonts();
         fonts.clear();
         self.prompt_font = None;
         self.title_font = None;
         // La primera es la fuente por defecto (sin ninguna, ImGui usa la suya).
-        if let Some(data) = self.font_files.regular {
-            fonts.add_font(&[source(data, 21.0 * s)]);
-            // Para los controles ("F7 :Forge relics"), del tamaño de los del juego.
-            self.prompt_font = Some(TitleFont(fonts.add_font(&[source(data, 24.0 * s)])));
-        }
-        if let Some(data) = self.font_files.bold {
-            self.title_font = Some(TitleFont(fonts.add_font(&[source(data, 24.0 * s)])));
-        }
+        self.fonts.add(fonts, false, 21.0 * s);
+        // Para los controles ("F7 :Forge relics"), del tamaño de los del juego.
+        self.prompt_font = self.fonts.add(fonts, false, 24.0 * s).map(TitleFont);
+        self.title_font = self.fonts.add(fonts, true, 24.0 * s).map(TitleFont);
         if let Some(base) = self.base_style {
             let style = ctx.style_mut();
             *style = base;
@@ -910,7 +908,7 @@ impl Menu {
             confirm: false,
             title_font: None,
             prompt_font: None,
-            font_files: FontFiles::default(),
+            fonts: Fonts::default(),
             font_scale: 0.0,
             base_style: None,
             pending_icons: Arc::default(),
@@ -1407,9 +1405,15 @@ impl Menu {
         {
             let _f = self.prompt_font.map(|f| ui.push_font(f.0));
             let title = tr("Forja de reliquias", "Forge Relics");
+            // En los demás idiomas, sin captura: calculado con el ancho del título del juego en
+            // esta fuente (la proporción sale de los dos medidos) y un margen.
+            use relic_rules::lang::Lang;
             let slash_x = match relic_rules::lang::get() {
-                relic_rules::lang::Lang::Es => 365.0,
-                relic_rules::lang::Lang::En => 290.0,
+                Lang::Es => 365.0,
+                Lang::En | Lang::Zh | Lang::Ja => 290.0,
+                Lang::Ko => 295.0,
+                Lang::Ru => 480.0,
+                Lang::Pt => 400.0,
             };
             let at = [v.x(slash_x), v.y(67.0) - ui.text_line_height() * 0.5];
             bg.add_text(at, [0.55, 0.54, 0.50, 1.0], "/");
@@ -1580,7 +1584,7 @@ impl Menu {
         let right_w = avail[0] - left_w - gap;
 
         // Encabezado izquierdo: murk y cantidad.
-        ui.text_colored(GOLD, format!("Murk  {}", relic_rules::lang::number(murk)));
+        ui.text_colored(GOLD, format!("{}  {}", tr("Murk", "Murk"), relic_rules::lang::number(murk)));
         ui.same_line_with_spacing(0.0, px(28.0));
         ui.text_disabled(format!("{}: {}", tr("Reliquias", "Relics"), relics.len()));
         // Encabezado derecho, arriba de la lista (como el de la grilla del juego): texto a
@@ -1789,18 +1793,24 @@ impl Menu {
             (Some(t), Some(d)) => {
                 let target_item = by_handle.get(&t).map(|t| t.item_id);
                 relic_title(ui, self.icons.as_ref(), d);
-                let es = relic_rules::lang::get() == relic_rules::lang::Lang::Es;
                 let notice = match (d.favorite, &d.in_use) {
-                    (_, Some(why)) if es => Some(format!(
-                        "{}En uso: {why}. Si forjas, se destruye y se saca de ahí.",
-                        if d.favorite { "Favorita. " } else { "" }
+                    (true, Some(why)) => Some(trf(
+                        "Favorita. En uso: {why}. Si forjas, se destruye y se saca de ahí.",
+                        "Favorite. In use: {why}. Forging destroys it and removes it from there.",
+                        &[("why", why)],
                     )),
-                    (_, Some(why)) => Some(format!(
-                        "{}In use: {why}. Forging destroys it and removes it from there.",
-                        if d.favorite { "Favorite. " } else { "" }
+                    (false, Some(why)) => Some(trf(
+                        "En uso: {why}. Si forjas, se destruye y se saca de ahí.",
+                        "In use: {why}. Forging destroys it and removes it from there.",
+                        &[("why", why)],
                     )),
-                    (true, None) if es => Some("Favorita. Si forjas, se destruye.".to_string()),
-                    (true, None) => Some("Favorite. Forging destroys it.".to_string()),
+                    (true, None) => Some(
+                        tr(
+                            "Favorita. Si forjas, se destruye.",
+                            "Favorite. Forging destroys it.",
+                        )
+                        .to_string(),
+                    ),
                     (false, None) => None,
                 };
                 if let Some(notice) = notice {
@@ -1863,16 +1873,13 @@ impl Menu {
             let needed = needed.unwrap_or(0);
             hint(
                 ui,
-                &match relic_rules::lang::get() == relic_rules::lang::Lang::Es {
-                    true => format!(
-                        "Elige {count} en la lista de la derecha que sumen al menos {needed} puntos \
-                         (delicada 1, bruñida 2, grandiosa 3)."
-                    ),
-                    false => format!(
-                        "Choose {count} from the list on the right adding up to at least {needed} \
-                         points (delicate 1, polished 2, grand 3)."
-                    ),
-                },
+                &trf(
+                    "Elige {count} en la lista de la derecha que sumen al menos {needed} puntos \
+                     (delicada 1, bruñida 2, grandiosa 3).",
+                    "Choose {count} from the list on the right adding up to at least {needed} \
+                     points (delicate 1, polished 2, grand 3).",
+                    &[("count", &count), ("needed", &needed)],
+                ),
             );
         }
         let mut remove = None;
@@ -1963,27 +1970,23 @@ impl Menu {
                 } else {
                     // Donante favorita o en uso: se avisa dónde está, antes de lo demás.
                     if let Some(d) = self.donor.and_then(|h| by_handle.get(&h)) {
-                        let es = relic_rules::lang::get() == relic_rules::lang::Lang::Es;
                         let warning = match (d.favorite, &d.in_use) {
-                            (fav, Some(why)) if es => Some(format!(
-                                "¿Seguro que quieres donarla? La donante {}está en uso ({why}): \
-                                 se destruye igual y esos lugares quedan vacíos.",
-                                if fav { "es favorita y " } else { "" }
+                            (true, Some(why)) => Some(trf(
+                                "¿Seguro que quieres donarla? La donante es favorita y está en uso ({why}): se destruye igual y esos lugares quedan vacíos.",
+                                "Are you sure you want to donate it? The donor is a favorite and is in use ({why}): it is destroyed anyway and those places are left empty.",
+                                &[("why", why)],
                             )),
-                            (fav, Some(why)) => Some(format!(
-                                "Are you sure you want to donate it? The donor {}is in use \
-                                 ({why}): it is destroyed anyway and those places are left empty.",
-                                if fav { "is a favorite and " } else { "" }
+                            (false, Some(why)) => Some(trf(
+                                "¿Seguro que quieres donarla? La donante está en uso ({why}): se destruye igual y esos lugares quedan vacíos.",
+                                "Are you sure you want to donate it? The donor is in use ({why}): it is destroyed anyway and those places are left empty.",
+                                &[("why", why)],
                             )),
-                            (true, None) if es => Some(
-                                "¿Seguro que quieres donarla? La donante es favorita: se destruye \
-                                 igual."
-                                    .to_string(),
-                            ),
                             (true, None) => Some(
-                                "Are you sure you want to donate it? The donor is a favorite: it \
-                                 is destroyed anyway."
-                                    .to_string(),
+                                tr(
+                                    "¿Seguro que quieres donarla? La donante es favorita: se destruye igual.",
+                                    "Are you sure you want to donate it? The donor is a favorite: it is destroyed anyway.",
+                                )
+                                .to_string(),
                             ),
                             (false, None) => None,
                         };
@@ -1994,22 +1997,21 @@ impl Menu {
                     colored_wrapped(
                         ui,
                         RED,
-                        &match (relic_rules::lang::get(), sacrifice_count()) {
-                            (relic_rules::lang::Lang::Es, 0) => {
-                                "La donante se destruye. No se puede deshacer.".to_string()
-                            }
-                            (relic_rules::lang::Lang::Es, 1) => {
-                                "La donante y el sacrificio se destruyen. No se puede deshacer."
-                                    .to_string()
-                            }
-                            (relic_rules::lang::Lang::Es, n) => format!(
-                                "La donante y los {n} sacrificios se destruyen. No se puede deshacer."
-                            ),
-                            (_, 0) => "The donor is destroyed. This can't be undone.".to_string(),
-                            (_, 1) => "The donor and the sacrifice are destroyed. This can't be undone."
-                                .to_string(),
-                            (_, n) => format!(
-                                "The donor and the {n} sacrifices are destroyed. This can't be undone."
+                        &match sacrifice_count() {
+                            0 => tr(
+                                "La donante se destruye. No se puede deshacer.",
+                                "The donor is destroyed. This can't be undone.",
+                            )
+                            .to_string(),
+                            1 => tr(
+                                "La donante y el sacrificio se destruyen. No se puede deshacer.",
+                                "The donor and the sacrifice are destroyed. This can't be undone.",
+                            )
+                            .to_string(),
+                            n => trf(
+                                "La donante y los {n} sacrificios se destruyen. No se puede deshacer.",
+                                "The donor and the {n} sacrifices are destroyed. This can't be undone.",
+                                &[("n", &n)],
                             ),
                         },
                     );
@@ -2109,12 +2111,11 @@ impl Menu {
         }
         self.section(
             ui,
-            &match relic_rules::lang::get() {
-                relic_rules::lang::Lang::Es => format!("Elige {count} sacrificio(s) (se destruyen)"),
-                relic_rules::lang::Lang::En => {
-                    format!("Choose {count} sacrifice(s) (they are destroyed)")
-                }
-            },
+            &trf(
+                "Elige {count} sacrificio(s) (se destruyen)",
+                "Choose {count} sacrifice(s) (they are destroyed)",
+                &[("count", &count)],
+            ),
         );
         let list: Vec<&RelicView> = relics
             .iter()
@@ -2636,7 +2637,8 @@ impl Menu {
         ui.group(|| {
             let number = relic_rules::lang::number;
             ui.text(format!(
-                "Murk: {} -> {}",
+                "{}: {} -> {}",
+                tr("Murk", "Murk"),
                 number(done.murk),
                 number(done.new_murk)
             ));
@@ -2995,23 +2997,7 @@ impl ImguiRenderLoop for Menu {
     ) {
         apply_theme(ctx.style_mut());
         self.base_style = Some(*ctx.style());
-        // Palatino, parecida a la tipografía de los menús del juego; Georgia si no está.
-        let fonts_dir = std::env::var("WINDIR")
-            .map_or(PathBuf::from(r"C:\Windows"), PathBuf::from)
-            .join("Fonts");
-        let load = |names: &[&str]| -> Option<&'static [u8]> {
-            let bytes = names
-                .iter()
-                .find_map(|n| std::fs::read(fonts_dir.join(n)).ok())?;
-            Some(Box::leak(bytes.into_boxed_slice()))
-        };
-        self.font_files = FontFiles {
-            regular: load(&["pala.ttf", "georgia.ttf"]),
-            bold: load(&["palab.ttf", "georgiab.ttf"]),
-        };
-        if self.font_files.regular.is_none() {
-            crate::log_event("Menú: no encontré Palatino ni Georgia, uso la fuente de ImGui");
-        }
+        self.fonts = Fonts::load(&crate::fonts::menu_chars(&self.data));
         // hudhook sube el atlas después de `initialize`; los cambios de resolución, en
         // `before_render`.
         let scale = ui_scale(ctx.io().display_size);

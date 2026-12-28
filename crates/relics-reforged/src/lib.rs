@@ -17,6 +17,7 @@
 mod commands;
 mod config;
 mod cursor;
+mod fonts;
 mod forge;
 mod game;
 /// Mandos por HID: sin confirmar que el juego los lea así; solo se instala en desarrollo (sin el
@@ -306,16 +307,12 @@ fn run(module: usize) {
                     "Nombres del juego ({} FMG, array en {array:X?}): {summary}",
                     fmgs.len()
                 ));
-                // Idioma del menú = idioma del juego: "Strength +3" (7000302) en español es "Fuerza".
+                // Idioma del menú = idioma del juego, por el nombre de "Strength +3" (7000302).
                 let strength = named
                     .effects
                     .get(&7_000_302)
                     .map_or("", |e| e.name.as_str());
-                let game_lang = if strength.starts_with("Fuerza") {
-                    relic_rules::lang::Lang::Es
-                } else {
-                    relic_rules::lang::Lang::En
-                };
+                let game_lang = relic_rules::lang::from_strength(strength);
                 let lang = config::get().language.unwrap_or(game_lang);
                 relic_rules::lang::set(lang);
                 log.line(&format!(

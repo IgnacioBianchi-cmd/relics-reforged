@@ -202,7 +202,12 @@ fn apply(c: &mut Config, section: &str, key: &str, value: &str) -> Result<(), St
                 "auto" | "" => None,
                 "en" | "english" => Some(Lang::En),
                 "es" | "spanish" | "español" => Some(Lang::Es),
-                _ => return Err("valen: auto, en, es".into()),
+                "zh" | "chinese" => Some(Lang::Zh),
+                "ja" | "japanese" => Some(Lang::Ja),
+                "ko" | "korean" => Some(Lang::Ko),
+                "ru" | "russian" => Some(Lang::Ru),
+                "pt" | "portuguese" => Some(Lang::Pt),
+                _ => return Err("valen: auto, en, es, zh, ja, ko, ru, pt".into()),
             };
         }
         ("general", "save_backups") => c.save_backups = number(value)?,
@@ -306,7 +311,8 @@ deep_murk_multiplier = 1.5
 forge_limit = 1, 1, 2
 
 [General]
-; Menu language / Idioma del menú: auto (the game's / el del juego), en, es
+; Menu language / Idioma del menú: auto (the game's / el del juego), en, es,
+; zh (Simplified Chinese), ja, ko, ru, pt (Brazilian Portuguese)
 language = auto
 ; Save backups to keep in %APPDATA%\\RelicsReforged\\backups (one per session, before the first
 ; forge; 0 = no backups).

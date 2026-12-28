@@ -12,3 +12,4 @@ texture2ddecoder = "0.1"
 
 [dev-dependencies]
 png = "0.17"
+relic-rules = { path = "../relic-rules" }

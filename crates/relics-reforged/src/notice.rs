@@ -12,7 +12,7 @@ use hudhook::hooks::dx12::ImguiDx12Hooks;
 use hudhook::imgui::{self, Condition, Ui};
 use hudhook::windows::Win32::Foundation::HINSTANCE;
 use hudhook::{Hudhook, ImguiRenderLoop};
-use relic_rules::lang::Lang;
+use relic_rules::lang::{tr, Lang};
 
 use crate::config;
 
@@ -31,9 +31,22 @@ const FADE: Duration = Duration::from_secs(5);
 struct Notice {
     lines: Vec<String>,
     first: Option<Instant>,
+    /// Se cargó una fuente de Windows (si no, se usa la de ImGui, más chica).
+    own_font: bool,
 }
 
 impl ImguiRenderLoop for Notice {
+    fn initialize<'a>(
+        &'a mut self,
+        ctx: &mut imgui::Context,
+        _render_context: &'a mut dyn hudhook::RenderContext,
+    ) {
+        // La fuente de ImGui solo tiene letras latinas. Si no se encuentra otra, queda esa.
+        let scale = crate::ui::ui_scale(ctx.io().display_size);
+        let fonts = crate::fonts::Fonts::load(&crate::fonts::mod_chars());
+        self.own_font = fonts.add(ctx.fonts(), false, 21.0 * scale).is_some();
+    }
+
     fn render(&mut self, ui: &mut Ui) {
         let since = self.first.get_or_insert_with(Instant::now).elapsed();
         if since > SHOW_FOR {
@@ -59,8 +72,10 @@ impl ImguiRenderLoop for Notice {
             .focus_on_appearing(false)
             .always_auto_resize(true)
             .build(|| {
-                // La fuente ya está generada a la escala de la pantalla (ver `Menu::build_fonts`).
-                ui.set_window_font_scale(1.6);
+                // La fuente propia ya está generada a la escala de la pantalla; la de ImGui mide 13 px.
+                if !self.own_font {
+                    ui.set_window_font_scale(1.6);
+                }
                 for (i, line) in self.lines.iter().enumerate() {
                     let color = if i == 0 {
                         [0.95, 0.80, 0.45, alpha]
@@ -91,8 +106,17 @@ fn notice_lang() -> (Lang, &'static str) {
     }
     // SAFETY: no recibe nada; devuelve un LANGID.
     let windows = unsafe { GetUserDefaultUILanguage() };
-    // El idioma primario son los 10 bits bajos; 0x0A es español.
-    let lang = if windows & 0x3FF == 0x0A { Lang::Es } else { Lang::En };
+    // El idioma primario son los 10 bits bajos. 0x0804 y 0x1004: chino simplificado (China y
+    // Singapur); los demás chinos son tradicionales.
+    let lang = match windows & 0x3FF {
+        0x0A => Lang::Es,
+        0x04 if matches!(windows, 0x0804 | 0x1004) => Lang::Zh,
+        0x11 => Lang::Ja,
+        0x12 => Lang::Ko,
+        0x19 => Lang::Ru,
+        0x16 => Lang::Pt,
+        _ => Lang::En,
+    };
     (lang, "Windows")
 }
 
@@ -111,10 +135,14 @@ fn manifest_lang(text: &str) -> Option<Lang> {
         Some(rest[start..end].to_ascii_lowercase())
     };
     let name = value("\"MountedConfig\"").or_else(|| value("\"UserConfig\""))?;
-    Some(if matches!(name.as_str(), "spanish" | "latam") {
-        Lang::Es
-    } else {
-        Lang::En
+    Some(match name.as_str() {
+        "spanish" | "latam" => Lang::Es,
+        "schinese" => Lang::Zh,
+        "japanese" => Lang::Ja,
+        "koreana" => Lang::Ko,
+        "russian" => Lang::Ru,
+        "brazilian" => Lang::Pt,
+        _ => Lang::En,
     })
 }
 
@@ -122,23 +150,26 @@ fn manifest_lang(text: &str) -> Option<Lang> {
 pub fn unsupported_version(module: usize) {
     let (lang, source) = notice_lang();
     crate::log_event(&format!("Aviso de versión en {lang:?} (idioma según {source})"));
-    let lines: Vec<String> = match lang {
-        Lang::En => [
-            "Relics Reforged is disabled",
-            "This version of Nightreign is not supported yet (the mod needs game version 1.3.3).",
-            "The game runs normally without the mod. Check Nexus Mods for an update.",
-        ],
-        Lang::Es => [
+    relic_rules::lang::set(lang);
+    let lines: Vec<String> = [
+        tr(
             "Relics Reforged está desactivado",
+            "Relics Reforged is disabled",
+        ),
+        tr(
             "Esta versión de Nightreign todavía no es compatible (el mod necesita la versión 1.3.3).",
+            "This version of Nightreign is not supported yet (the mod needs game version 1.3.3).",
+        ),
+        tr(
             "El juego funciona normal sin el mod. Buscá una actualización en Nexus Mods.",
-        ],
-    }
+            "The game runs normally without the mod. Check Nexus Mods for an update.",
+        ),
+    ]
     .map(String::from)
     .to_vec();
     std::thread::spawn(move || {
         let result = Hudhook::builder()
-            .with::<ImguiDx12Hooks>(Notice { lines, first: None })
+            .with::<ImguiDx12Hooks>(Notice { lines, first: None, own_font: false })
             .with_hmodule(HINSTANCE(module as *mut _))
             .build()
             .apply();

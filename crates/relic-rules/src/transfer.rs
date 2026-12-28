@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::lang::{self, tr, Lang};
+use crate::lang::{tr, trf};
 
 use crate::data::{EffectId, GameData, ItemId, TableId};
 use crate::relic::{relic_kind, Relic, RelicKind};
@@ -164,78 +164,72 @@ pub enum TransferError {
 
 impl fmt::Display for TransferError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let es = lang::get() == Lang::Es;
-        match self {
-            TransferError::NotEligible(r) if es => {
-                write!(f, "{r} tiene efectos fijos y no se puede usar")
-            }
-            TransferError::NotEligible(r) => write!(f, "{r} has fixed effects and can't be used"),
-            TransferError::Locked(r) if es => write!(f, "{r} es favorita o está equipada"),
-            TransferError::Locked(r) => write!(f, "{r} is a favorite or is equipped"),
-            TransferError::SameRelicTwice(a, b) if es => {
-                write!(f, "{a} y {b} son la misma reliquia")
-            }
-            TransferError::SameRelicTwice(a, b) => write!(f, "{a} and {b} are the same relic"),
-            TransferError::DeepMismatch(r) if es => {
-                write!(f, "{r} no es del mismo tipo (normal/Deep) que la receptora")
-            }
-            TransferError::DeepMismatch(r) => {
-                write!(f, "{r} is not the same kind (normal/Deep) as the target")
-            }
-            TransferError::TargetInvalid(v) if es => write!(f, "la receptora no es válida: {v}"),
-            TransferError::TargetInvalid(v) => write!(f, "the target is not valid: {v}"),
-            TransferError::EmptyDonorSlot => write!(
-                f,
-                "{}",
-                tr(
-                    "ese slot de la donante está vacío",
-                    "that donor slot is empty"
-                )
+        let text = match self {
+            TransferError::NotEligible(r) => trf(
+                "{r} tiene efectos fijos y no se puede usar",
+                "{r} has fixed effects and can't be used",
+                &[("r", r)],
             ),
-            TransferError::InvalidTargetSlot => write!(
-                f,
-                "{}",
-                tr(
-                    "ese slot de la receptora no existe",
-                    "that target slot doesn't exist"
-                )
+            TransferError::Locked(r) => trf(
+                "{r} es favorita o está equipada",
+                "{r} is a favorite or is equipped",
+                &[("r", r)],
             ),
-            TransferError::WrongSacrificeCount { expected, found } if es => write!(
-                f,
-                "hacen falta {expected} reliquias de sacrificio (elegiste {found})"
+            TransferError::SameRelicTwice(a, b) => trf(
+                "{a} y {b} son la misma reliquia",
+                "{a} and {b} are the same relic",
+                &[("a", a), ("b", b)],
             ),
-            TransferError::WrongSacrificeCount { expected, found } => {
-                write!(f, "{expected} sacrifice relics are needed ({found} chosen)")
-            }
-            TransferError::NotEnoughPoints { needed, have } if es => write!(
-                f,
-                "los sacrificios suman {have} punto(s) y hacen falta {needed} (delicada 1, bruñida 2, grandiosa 3)"
+            TransferError::DeepMismatch(r) => trf(
+                "{r} no es del mismo tipo (normal/Deep) que la receptora",
+                "{r} is not the same kind (normal/Deep) as the target",
+                &[("r", r)],
             ),
-            TransferError::NotEnoughPoints { needed, have } => write!(
-                f,
-                "the sacrifices add up to {have} point(s) and {needed} are needed (delicate 1, polished 2, grand 3)"
+            TransferError::TargetInvalid(v) => trf(
+                "la receptora no es válida: {v}",
+                "the target is not valid: {v}",
+                &[("v", v)],
             ),
-            TransferError::ForgeLimitReached { limit } if es => write!(
-                f,
-                "esta reliquia ya tiene el máximo de {limit} efecto(s) forjado(s)"
+            TransferError::EmptyDonorSlot => tr(
+                "ese slot de la donante está vacío",
+                "that donor slot is empty",
+            )
+            .into(),
+            TransferError::InvalidTargetSlot => tr(
+                "ese slot de la receptora no existe",
+                "that target slot doesn't exist",
+            )
+            .into(),
+            TransferError::WrongSacrificeCount { expected, found } => trf(
+                "hacen falta {expected} reliquias de sacrificio (elegiste {found})",
+                "{expected} sacrifice relics are needed ({found} chosen)",
+                &[("expected", expected), ("found", found)],
             ),
-            TransferError::ForgeLimitReached { limit } => write!(
-                f,
-                "this relic already has the maximum of {limit} forged effect(s)"
+            TransferError::NotEnoughPoints { needed, have } => trf(
+                "los sacrificios suman {have} punto(s) y hacen falta {needed} (delicada 1, bruñida 2, grandiosa 3)",
+                "the sacrifices add up to {have} point(s) and {needed} are needed (delicate 1, polished 2, grand 3)",
+                &[("have", have), ("needed", needed)],
             ),
-            TransferError::NotEnoughMurk { needed, have } if es => {
-                let (needed, have) = (crate::lang::number(*needed), crate::lang::number(*have));
-                write!(f, "hacen falta {needed} de murk y tienes {have}")
-            }
-            TransferError::NotEnoughMurk { needed, have } => {
-                let (needed, have) = (crate::lang::number(*needed), crate::lang::number(*have));
-                write!(f, "{needed} murk is needed and you have {have}")
-            }
-            TransferError::ResultInvalid(v) if es => {
-                write!(f, "la reliquia resultante no sería válida: {v}")
-            }
-            TransferError::ResultInvalid(v) => write!(f, "the resulting relic would not be valid: {v}"),
-        }
+            TransferError::ForgeLimitReached { limit } => trf(
+                "esta reliquia ya tiene el máximo de {limit} efecto(s) forjado(s)",
+                "this relic already has the maximum of {limit} forged effect(s)",
+                &[("limit", limit)],
+            ),
+            TransferError::NotEnoughMurk { needed, have } => trf(
+                "hacen falta {needed} de murk y tienes {have}",
+                "{needed} murk is needed and you have {have}",
+                &[
+                    ("needed", &crate::lang::number(*needed)),
+                    ("have", &crate::lang::number(*have)),
+                ],
+            ),
+            TransferError::ResultInvalid(v) => trf(
+                "la reliquia resultante no sería válida: {v}",
+                "the resulting relic would not be valid: {v}",
+                &[("v", v)],
+            ),
+        };
+        f.write_str(&text)
     }
 }
 

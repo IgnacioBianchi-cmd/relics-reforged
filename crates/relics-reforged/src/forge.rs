@@ -24,7 +24,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use relic_rules::lang::{self, tr, Lang};
+use relic_rules::lang::{self, tr, trf, Lang};
 use relic_rules::{
     plan_transfer, EffectId, GameData, Relic, TransferRequest, TypeChange,
 };
@@ -398,16 +398,20 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
             forged_note(plan.new_target_forge_count),
         );
         let (murk, new_murk) = (lang::number(murk), lang::number(new_murk));
-        let text = match lang::get() {
-            Lang::Es => format!(
-                "{relic_name} quedaría así:{names}\nCosto: {cost} de murk ({murk} -> {new_murk})\n\
-                 Sacrificios: {points} puntos\nForjas: {note}{upgrade_note}"
-            ),
-            Lang::En => format!(
-                "{relic_name} would become:{names}\nCost: {cost} murk ({murk} -> {new_murk})\n\
-                 Sacrifices: {points} points\nForges: {note}{upgrade_note}"
-            ),
-        };
+        let mut text = trf(
+            "{name} quedaría así:{effects}\nCosto: {cost} de murk ({murk} -> {new_murk})\nSacrificios: {points} puntos\nForjas: {note}",
+            "{name} would become:{effects}\nCost: {cost} murk ({murk} -> {new_murk})\nSacrifices: {points} points\nForges: {note}",
+            &[
+                ("name", &relic_name),
+                ("effects", &names),
+                ("cost", &cost),
+                ("murk", &murk),
+                ("new_murk", &new_murk),
+                ("points", &points),
+                ("note", &note),
+            ],
+        );
+        text.push_str(&upgrade_note);
         return Ok(Outcome { text, done: None });
     }
 
@@ -623,12 +627,13 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
 
     let (names, cost, note) = (names(&plan.new_target), lang::number(done.cost), &done.forges);
     let (murk, new_murk) = (lang::number(murk), lang::number(new_murk));
+    // Solo va al log y a los comandos: en los idiomas que no son español, en inglés.
     let text = match lang::get() {
         Lang::Es => format!(
             "Forja hecha: {relic_name} ahora tiene:{names}\nMurk {murk} -> {new_murk} \
              (costo {cost}). Forjas: {note}.{registry_note}{upgrade_note}{cleared_note}"
         ),
-        Lang::En => format!(
+        _ => format!(
             "Forge done: {relic_name} now has:{names}\nMurk {murk} -> {new_murk} \
              (cost {cost}). Forges: {note}.{registry_note}{upgrade_note}{cleared_note}"
         ),
