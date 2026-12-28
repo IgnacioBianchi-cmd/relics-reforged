@@ -38,11 +38,13 @@ Pick the option that matches how you play:[list]
 path = 'RelicsReforged.dll'[/code]
 If the file has a [b]natives = [][/b] line, delete it, or me3 refuses to load it ("duplicate key").[/*]
 [/list]
-[b]Other mods:[/b] Relics Reforged works alongside other mods, including ones that change relics: the effects they add to the random pools can be forged too. Tested with More Map Variations and Weapons Mod Merge 2.1.8.3.
+[b]Other mods:[/b] Relics Reforged works alongside other mods, including ones that change relics: the effects they add to the random pools can be forged too. Tested with [url=https://www.nexusmods.com/eldenringnightreign/mods/578]Daybreak[/url] (formerly More Map Variations): offline with 2.1.9 Hotfix 1, and on its online server with 2.1.8.
+
+[b]Daybreak:[/b] don't use ME3 Manager for it (its authors advise against it). Add Relics Reforged to the .me3 that Daybreak comes with, as in the third option above.
 
 [b]Seamless Co-op:[/b] Seamless Co-op has to load first. In ME3 Manager, add [b]Game\SeamlessCoop\nrsc.dll[/b] as an external mod with [b]load_early[/b] on (advanced options). In a .me3, add another [[natives]] block with the path to your nrsc.dll and [b]load_early = true[/b].
 
-Playing online with Seamless Co-op or on the More Map Variations server, only the players who want to forge need the mod.
+Playing online with Seamless Co-op or on the Daybreak server, only the players who want to forge need the mod.
 
 [size=4][b]Settings[/b][/size]
 The first time the game starts with the mod, it creates [b]RelicsReforged\relics_reforged.ini[/b] next to the DLL (updates don't overwrite it). Edit it and restart the game to change the key (F1-F12, Insert, Delete, Home, End, PageUp, PageDown) and controller button (R2 / RT or L2 / LT) that open the forge, the number of sacrifices (0-9), the minimum points, the murk cost, the Deep multiplier, the forge limit (0 = no limit), the menu language and how many save backups to keep.
@@ -53,7 +55,7 @@ The mod works on whatever save the game loads.[list]
 [*][b]Seamless Co-op:[/b] the Seamless Co-op save (NR0000.co2 by default).[/*]
 [*][b]Your own profile without Seamless Co-op:[/b] your normal save, unless you add [b]savefile = "NR0000_RelicsReforged.sl2"[/b] to the .me3, above its first line that starts with [ (recommended: me3 copies your save to it the first time).[/*]
 [*][b]Automatic backup:[/b] before the first forge of every session, your save is copied to %APPDATA%\RelicsReforged\backups (the last 10 are kept).[/*]
-[*][b]Never use it on FromSoftware's official servers.[/b] me3 keeps the game off them by default. Playing online through mods with their own connection, like Seamless Co-op or the More Map Variations server, doesn't touch the official servers, and that's how the mod was tested.[/*]
+[*][b]Never use it on FromSoftware's official servers.[/b] me3 keeps the game off them by default. Playing online through mods with their own connection, like Seamless Co-op or the Daybreak server, doesn't touch the official servers.[/*]
 [/list]
 
 [size=4][b]Keeping your forged relics[/b][/size]
@@ -76,19 +78,12 @@ Found a bug? Please attach [b]RelicsReforged\relics_reforged.log[/b] (next to th
 [size=4][b]Uninstall[/b][/size]
 Remove the mod from ME3 Manager, or delete RelicsReforged.dll and the RelicsReforged folder (and the lines you added to your .me3), or the standalone folder. Delete %APPDATA%\RelicsReforged too if you don't want the forge record and the save backups. If you played on a save copy, read [b]Keeping your forged relics[/b] first.
 
-[size=4][b]How this was made[/b][/size]
-The code was written with Claude under my direction:[list]
-[*][b]I made the design decisions:[/b] what can be forged, what it costs, the forge limits and the rule that the result must be a relic the game could roll.[/*]
-[*][b]The research is documented:[/b] how the save, the game's memory and the relic params work was worked out step by step and is written down in the repository.[/*]
-[*][b]I tested everything in the game:[/b] offline, with Seamless Co-op on two PCs (also with a player without the mod), online on the More Map Variations server, with ME3 Manager and with a mod that changes relics, checking the saves after the forges.[/*]
-[*][b]The source code is open[/b] (MIT), so anyone can check what it does.[/*]
-[/list]
-The mod is tagged as AI-generated content because of how the code was written, but it isn't a quick AI project. It's a genuine, good-faith attempt to add something Nightreign was missing and that I couldn't find anywhere else: a way to improve the whole relic experience without breaking the system, and that feels fair to the player.
-
 [size=4][b]Credits[/b][/size][list]
 [*][url=https://github.com/garyttierney/me3]me3[/url], the mod loader.[/*]
 [*][url=https://github.com/veeenu/hudhook]hudhook[/url] and [url=https://github.com/ocornut/imgui]Dear ImGui[/url] ([url=https://github.com/imgui-rs/imgui-rs]imgui-rs[/url]), for the in-game menu.[/*]
 [*]Smithbox and SoulsFormats, whose param definitions and file formats made the research possible.[/*]
 [*]All icons, textures, texts and sounds are read from your own game install: nothing from the game is redistributed.[/*]
 [/list]
+The code was written with Claude; the design, the balance and the in-game testing are mine.
+
 Source code (MIT license): [url=https://github.com/IgnacioBianchi-cmd/relics-reforged]github.com/IgnacioBianchi-cmd/relics-reforged[/url]

@@ -15,6 +15,7 @@ modo BBCode).
 | Categoría | QoL. Las de Nightreign son Armour, Elden Right Nightreign, Gameplay, Miscellaneous, QoL y Skins. Gameplay agrupa mods que cambian las partidas (combate, escalado, movesets) y Miscellaneous es el cajón de sastre; este no toca las partidas, recorta el farmeo de reliquias con un costo, como Free Reign (volver a pelear jefes desde la Roundtable), que también está en QoL |
 | Idioma | English (la página y el README, solo en inglés; el mod habla inglés y español) |
 | Contenido para adultos | No |
+| Declaración de IA | AI-Generated Content: es obligatoria, y con esta opción Nexus no pide explicarlo en la descripción (AI Assisted sí pide el detalle). https://help.nexusmods.com/article/180-ai-policy-changes-2026 |
 
 **Resumen** (Nexus lo limita a unos 350 caracteres; este tiene 337):
 
