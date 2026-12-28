@@ -221,7 +221,41 @@ pub struct Order {
     pub dry_run: bool,
 }
 
-pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Result<String, String> {
+/// Lo que devuelve [`forge`].
+pub struct Outcome {
+    /// Todo en un texto: la vista previa del menú, el log y los comandos.
+    pub text: String,
+    /// Los mismos datos por separado, para el mensaje del menú. `None` en la vista previa.
+    pub done: Option<Done>,
+}
+
+/// Una forja hecha.
+#[derive(Clone)]
+pub struct Done {
+    pub name: String,
+    pub color: u8,
+    pub icon: i32,
+    pub effects: Vec<DoneEffect>,
+    pub murk: u32,
+    pub new_murk: u32,
+    pub cost: u32,
+    /// "1/2", o "1" sin límite de forjas.
+    pub forges: String,
+    pub notes: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Un efecto de la reliquia forjada.
+#[derive(Clone)]
+pub struct DoneEffect {
+    /// Con su maldición, si tiene.
+    pub text: String,
+    pub icon: i32,
+    /// Es el que se acaba de transferir.
+    pub moved: bool,
+}
+
+pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Result<Outcome, String> {
     let Order {
         donor,
         donor_slot,
@@ -364,7 +398,7 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
             forged_note(plan.new_target_forge_count),
         );
         let (murk, new_murk) = (lang::number(murk), lang::number(new_murk));
-        return Ok(match lang::get() {
+        let text = match lang::get() {
             Lang::Es => format!(
                 "{relic_name} quedaría así:{names}\nCosto: {cost} de murk ({murk} -> {new_murk})\n\
                  Sacrificios: {points} puntos\nForjas: {note}{upgrade_note}"
@@ -373,7 +407,8 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
                 "{relic_name} would become:{names}\nCost: {cost} murk ({murk} -> {new_murk})\n\
                  Sacrifices: {points} points\nForges: {note}{upgrade_note}"
             ),
-        });
+        };
+        return Ok(Outcome { text, done: None });
     }
 
     // Regla 11: solo en la Roundtable, con el menú de Relic Rites abierto.
@@ -493,7 +528,9 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
         std::time::Duration::from_secs(5),
     )?;
     // Lugares de los que se sacó la donante, sin repetir.
-    let cleared_note = match applied? {
+    let cleared = applied?;
+    let cleared_failed = cleared.is_err();
+    let cleared_note = match cleared {
         Ok(cleared) => {
             let mut places: Vec<String> = Vec::new();
             for p in cleared.iter().map(RefPlace::label) {
@@ -545,13 +582,48 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
         "Forja: receptora {target:08X}, efectos forjados {:?}",
         plan.new_target_forged
     ));
-    let (names, cost, note) = (
-        names(&plan.new_target),
-        lang::number(plan.murk_cost),
-        forged_note(plan.new_target_forge_count),
-    );
+    let moved = relics[0].slots.get(donor_slot - 1).and_then(|s| s.effect);
+    let kind = data.relic_types.get(&plan.new_target.item_id);
+    let mut done = Done {
+        name: relic_name.clone(),
+        color: kind.map_or(u8::MAX, |t| t.color),
+        icon: kind.map_or(-1, |t| t.icon_id),
+        effects: plan
+            .new_target
+            .slots
+            .iter()
+            .filter_map(|s| {
+                let e = s.effect?;
+                Some(DoneEffect {
+                    text: crate::ui::effect_text(data, e, s.curse),
+                    icon: data.effects.get(&e).map_or(-1, |i| i.icon_id),
+                    moved: Some(e) == moved,
+                })
+            })
+            .collect(),
+        murk,
+        new_murk,
+        cost: plan.murk_cost,
+        forges: forged_note(plan.new_target_forge_count),
+        notes: Vec::new(),
+        warnings: Vec::new(),
+    };
+    for (note, warning) in [
+        (&upgrade_note, false),
+        (&cleared_note, cleared_failed),
+        (&registry_note, true),
+    ] {
+        let note = note.trim();
+        if note.is_empty() {
+            continue;
+        }
+        let list = if warning { &mut done.warnings } else { &mut done.notes };
+        list.push(note.to_string());
+    }
+
+    let (names, cost, note) = (names(&plan.new_target), lang::number(done.cost), &done.forges);
     let (murk, new_murk) = (lang::number(murk), lang::number(new_murk));
-    Ok(match lang::get() {
+    let text = match lang::get() {
         Lang::Es => format!(
             "Forja hecha: {relic_name} ahora tiene:{names}\nMurk {murk} -> {new_murk} \
              (costo {cost}). Forjas: {note}.{registry_note}{upgrade_note}{cleared_note}"
@@ -560,6 +632,10 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
             "Forge done: {relic_name} now has:{names}\nMurk {murk} -> {new_murk} \
              (cost {cost}). Forges: {note}.{registry_note}{upgrade_note}{cleared_note}"
         ),
+    };
+    Ok(Outcome {
+        text,
+        done: Some(done),
     })
 }
 

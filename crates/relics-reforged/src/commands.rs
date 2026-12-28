@@ -161,7 +161,7 @@ fn run(ctx: &mut Context, line: &str) -> Result<String, String> {
                     .collect::<Result<_, _>>()?,
                 dry_run: *cmd == "forge?",
             };
-            crate::forge::forge(*ctx.game, data, &crate::userdata::dir(), order)
+            crate::forge::forge(*ctx.game, data, &crate::userdata::dir(), order).map(|o| o.text)
         }
         ["remove", h] => remove(ctx, parse_handle(h)?),
         ["inv", h] => inv(ctx, parse_handle(h)?),

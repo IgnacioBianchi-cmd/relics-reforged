@@ -39,7 +39,6 @@ fn sacrifice_count() -> usize {
 }
 
 const RED: [f32; 4] = [1.0, 0.45, 0.4, 1.0];
-const GREEN: [f32; 4] = [0.5, 0.9, 0.5, 1.0];
 const GOLD: [f32; 4] = [0.95, 0.8, 0.45, 1.0];
 /// Texto de los efectos en las listas: más apagado que los nombres.
 const EFFECT: [f32; 4] = [0.72, 0.71, 0.66, 1.0];
@@ -582,7 +581,7 @@ struct Shared {
     preview: Option<(SelectionKey, Result<String, String>)>,
     preview_busy: bool,
     /// Resultado de la última forja, y cuándo llegó (el de una forja hecha se va solo).
-    last: Option<Result<String, String>>,
+    last: Option<Result<forge::Done, String>>,
     last_at: Option<std::time::Instant>,
     forging: bool,
     /// Una forja cambió el inventario: Relic Rites tiene su lista vieja (las reliquias borradas
@@ -1253,7 +1252,8 @@ impl Menu {
             self.shared.clone(),
         );
         std::thread::spawn(move || {
-            let result = forge::forge(game, &data, &dir, Menu::order(key.clone(), true));
+            let result = forge::forge(game, &data, &dir, Menu::order(key.clone(), true))
+                .map(|o| o.text);
             let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
             s.preview = Some((key, result));
             s.preview_busy = false;
@@ -1278,33 +1278,38 @@ impl Menu {
         std::thread::spawn(move || {
             // Antes de la primera forja de la sesión, una copia del save. Si no se puede, se forja
             // igual, pero el mensaje lo avisa.
-            let backup_note = match crate::userdata::backup_save_once() {
+            let backup_warning = match crate::userdata::backup_save_once() {
                 Ok(Some(path)) => {
                     crate::log_event(&format!("Save respaldado en {}", path.display()));
-                    String::new()
+                    None
                 }
-                Ok(None) => String::new(),
+                Ok(None) => None,
                 Err(e) => {
                     crate::log_event(&format!("ERROR: no pude respaldar el save: {e}"));
-                    format!(
-                        "\n{}: {e}",
+                    Some(format!(
+                        "{}: {e}",
                         tr(
                             "Atención: no se pudo hacer la copia de seguridad del save",
                             "Warning: the save backup could not be made"
                         )
-                    )
+                    ))
                 }
             };
             let close_note = tr(
                 "Al salir de la forja se cierra Ritos de reliquias, para que el juego actualice su lista.",
                 "Leaving the forge closes Relic Rites, so the game updates its list.",
             );
-            let result = forge::forge(game, &data, &dir, Menu::order(key, false))
-                .map(|msg| format!("{msg}\n{close_note}{backup_note}"));
+            let result = forge::forge(game, &data, &dir, Menu::order(key, false));
             match &result {
-                Ok(msg) => crate::log_event(&format!("[menú] {msg}")),
+                Ok(o) => crate::log_event(&format!("[menú] {}", o.text)),
                 Err(e) => crate::log_event(&format!("[menú] ERROR: {e}")),
             }
+            let result = result.and_then(|o| {
+                let mut done = o.done.ok_or("forge: no result")?;
+                done.notes.push(close_note.to_string());
+                done.warnings.extend(backup_warning);
+                Ok(done)
+            });
             let ok = result.is_ok();
             {
                 let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -1689,11 +1694,10 @@ impl Menu {
         };
         self.nav_panel(0, left_scope);
         if let Some(result) = last.as_ref().filter(|_| !expired) {
-            let (color, msg) = match result {
-                Ok(msg) => (GREEN, msg),
-                Err(e) => (RED, e),
-            };
-            colored_wrapped(ui, color, msg);
+            match result {
+                Ok(done) => self.draw_done(ui, done, left_w, right_x),
+                Err(e) => colored_wrapped(ui, RED, e),
+            }
             if self.text_button(ui, "cerrar_mensaje", "OK", false) {
                 self.shared().last = None;
             }
@@ -2612,6 +2616,44 @@ impl Menu {
         }
     }
 
+    /// Mensaje de una forja hecha, en las dos columnas de la pantalla: a la izquierda la reliquia
+    /// con sus efectos (el transferido, en dorado); a la derecha el costo, las forjas y los avisos.
+    fn draw_done(&self, ui: &Ui, done: &forge::Done, left_w: f32, right_x: f32) {
+        self.section(ui, tr("Reliquia forjada", "Relic forged"));
+        let [x, y] = ui.cursor_screen_pos();
+        let text = ui.style_color(imgui::StyleColor::Text);
+        ui.group(|| {
+            // El ancho de línea se pide en coordenadas de la ventana.
+            let _w = ui.push_text_wrap_pos_with_pos(x + left_w - ui.window_pos()[0]);
+            relic_heading(ui, self.icons.as_ref(), done.icon, done.color, &done.name);
+            for e in &done.effects {
+                let color = if e.moved { GOLD } else { text };
+                self.effect_line(ui, Some(e.icon), color, &e.text);
+            }
+        });
+        let left_bottom = ui.item_rect_max()[1];
+        ui.set_cursor_screen_pos([right_x, y]);
+        ui.group(|| {
+            let number = relic_rules::lang::number;
+            ui.text(format!(
+                "Murk: {} -> {}",
+                number(done.murk),
+                number(done.new_murk)
+            ));
+            ui.same_line_with_spacing(0.0, px(10.0));
+            ui.text_disabled(format!("(-{})", number(done.cost)));
+            ui.text(format!("{}: {}", tr("Forjas", "Forges"), done.forges));
+            for note in &done.notes {
+                hint(ui, note);
+            }
+            for warning in &done.warnings {
+                colored_wrapped(ui, RED, warning);
+            }
+        });
+        let bottom = left_bottom.max(ui.item_rect_max()[1]);
+        ui.set_cursor_screen_pos([x, bottom + px(8.0)]);
+    }
+
     /// Un efecto de la vista previa: su ícono (si hay) y el texto, que baja de línea si no entra.
     fn effect_line(&self, ui: &Ui, icon: Option<i32>, color: [f32; 4], text: &str) {
         let p = ui.cursor_screen_pos();
@@ -2918,19 +2960,7 @@ fn glow_frame(ui: &Ui, min: [f32; 2], max: [f32; 2]) {
 
 /// Ícono (o marca de color, si no hay íconos) y nombre de una reliquia, con sus forjas si tiene.
 fn relic_title(ui: &Ui, icons: Option<&Icons>, r: &RelicView) {
-    let p = ui.cursor_screen_pos();
-    let h = ui.text_line_height();
-    let s = (h * 1.6).round();
-    if icons.is_some_and(|i| i.draw(ui, &item_icon(r.icon), [p[0] - px(4.0), p[1]], [s, s])) {
-        ui.dummy([s - px(4.0), s]);
-        ui.same_line();
-        ui.set_cursor_screen_pos([p[0] + s + px(2.0), p[1] + (s - h) * 0.5]);
-    } else {
-        color_mark(ui, [p[0], p[1] + h * 0.5], r.color);
-        ui.dummy([px(14.0), h]);
-        ui.same_line();
-    }
-    ui.text(&r.name);
+    relic_heading(ui, icons, r.icon, r.color, &r.name);
     if r.forged_count() > 0 {
         ui.same_line();
         ui.text_colored(
@@ -2938,6 +2968,23 @@ fn relic_title(ui: &Ui, icons: Option<&Icons>, r: &RelicView) {
             format!("[{} {}]", tr("forjada", "forged"), r.forged_count()),
         );
     }
+}
+
+/// Ícono (o marca de color, si no hay) y nombre de una reliquia.
+fn relic_heading(ui: &Ui, icons: Option<&Icons>, icon: i32, color: u8, name: &str) {
+    let p = ui.cursor_screen_pos();
+    let h = ui.text_line_height();
+    let s = (h * 1.6).round();
+    if icons.is_some_and(|i| i.draw(ui, &item_icon(icon), [p[0] - px(4.0), p[1]], [s, s])) {
+        ui.dummy([s - px(4.0), s]);
+        ui.same_line();
+        ui.set_cursor_screen_pos([p[0] + s + px(2.0), p[1] + (s - h) * 0.5]);
+    } else {
+        color_mark(ui, [p[0], p[1] + h * 0.5], color);
+        ui.dummy([px(14.0), h]);
+        ui.same_line();
+    }
+    ui.text(name);
 }
 
 impl ImguiRenderLoop for Menu {
