@@ -236,7 +236,7 @@ Encontrado con `snap` (diferencias de memoria antes y después de cada acción e
 
 - Diseño parecido a Relic Rites: a la izquierda la selección (receptora, donante, sacrificios, resultado) y a la derecha la lista del paso actual. Cada reliquia es una fila con el nombre, sus marcas (`[forged N]` en dorado, `[in use: ...]` en rojo) y un efecto por línea (los largos bajan de línea con `wrap_text`, porque `add_text` de imgui-rs no corta solo); un rombo indica el color de la escena (`relicColor`: 0 Burning rojo, 1 Drizzly azul, 2 Luminous amarillo, 3 Tranquil verde).
 - Tema oscuro con bordes dorados (`apply_theme`) y Palatino de Windows (`pala.ttf` / `palab.ttf`, con Georgia de respaldo), cargadas en `ImguiRenderLoop::initialize`: hudhook lo llama antes de armar el atlas de fuentes. `FontId` es un puntero crudo: se envuelve (`TitleFont`) para que `Menu` siga siendo `Send + Sync`.
-- La vista previa de `forge?` trae un efecto por línea con el prefijo `EFFECT_LINE` (`- `); el menú resalta en dorado el efecto transferido. `effect_text` arma el texto del efecto con su maldición igual en la lista y en la vista previa.
+- La vista previa resalta en dorado el efecto transferido. El texto de `forge?` (comandos) trae un efecto por línea con el prefijo `EFFECT_LINE` (`- `). `effect_text` arma el texto del efecto con su maldición igual en la lista y en la vista previa.
 - Los recipientes de los bloqueos se muestran sin su ID interno ("vessel", no "vessel 0xBB9"); el comando `locks` sigue mostrando el ID.
 - **Pantalla completa** (2026-11-05): el menú tapa Relic Rites salvo su encabezado (y = 118 a 1080p), con "/ Forge Relics" al lado de "Relic Rites" y su propia barra de controles ("F7:Back", "Esc:Back"; Esc no cierra mientras se escribe en el filtro). Los márgenes copian los paneles del juego; las medidas salen de capturas a 1920x1080 y escalan con el alto.
 
@@ -352,6 +352,7 @@ Relevado en Nexus (Seamless Co-op, ME3 Manager, Storm Control, Boss Arena, FPS U
 - Encabezado: `40402` (filtro) y `40404` (orden). Filtro: rombos `40480` rojo, `40481` azul, `40482` verde, `40483` amarillo (con mucho margen transparente). Tamaño y tipo no tienen ícono: se usa la imagen de una reliquia azul de cada uno.
 - "Favorites" y "Non-favorites" son dos casillas de un mismo grupo: la segunda sirve para ocultar las favoritas (el juego solo tiene la primera).
 - El filtro va en columnas, y el cursor de teclado y mando se mueve por filas (`nav_step`, según la posición de cada elemento en el cuadro anterior).
+- Efectos de la receptora y la donante: cada uno en un recuadro (`slot_picker`), elegido con relleno azul como las reliquias; los forjados, en dorado y con el yunque. La vista previa usa los mismos datos que el mensaje final (`forge::Done`): reliquia con sus forjas, efectos y avisos; el costo va en el botón de forjar. "Confirmar" ignora los clics del primer medio segundo (un doble clic en "Forjar" no forja), y el panel baja solo hasta el botón al completar la selección.
 - Sin íconos (si falla la carga) vuelven las marcas escritas.
 - `ui_render_test.rs` dibuja el menú real en `target/ui/*.ppm` sin abrir el juego: `cargo test --release -p relics-reforged pantallas -- --ignored`. No reproduce el fondo del juego ni el mando.
 

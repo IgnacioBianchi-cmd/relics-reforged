@@ -45,6 +45,8 @@ const GOLD: [f32; 4] = [0.95, 0.8, 0.45, 1.0];
 const EFFECT: [f32; 4] = [0.72, 0.71, 0.66, 1.0];
 /// Lo mismo, apagado: una reliquia que no se puede elegir.
 const EFFECT_DIM: [f32; 4] = [0.46, 0.46, 0.44, 1.0];
+/// Texto de lo elegido.
+const SELECTED_TEXT: [f32; 4] = [0.96, 0.96, 0.94, 1.0];
 const GOLD_DIM: [f32; 4] = [0.58, 0.50, 0.32, 1.0];
 
 /// Arranca el overlay en un hilo propio.
@@ -682,7 +684,7 @@ struct Shared {
     loading: bool,
     load_error: Option<String>,
     /// Vista previa de la selección actual: (clave de la selección, resultado de `forge?`).
-    preview: Option<(SelectionKey, Result<String, String>)>,
+    preview: Option<(SelectionKey, Result<forge::Done, String>)>,
     preview_busy: bool,
     /// Resultado de la última forja, y cuándo llegó (el de una forja hecha se va solo).
     last: Option<Result<forge::Done, String>>,
@@ -942,6 +944,10 @@ struct Menu {
     donor_slot: usize,
     sacrifices: Vec<u32>,
     confirm: bool,
+    /// Cuándo se pidió la confirmación.
+    confirm_at: Option<std::time::Instant>,
+    /// Reliquias de la última selección completa que se trajo a la vista.
+    scrolled_for: Vec<u32>,
     /// Fuente de los títulos de sección (Palatino en negrita), si se pudo cargar.
     title_font: Option<TitleFont>,
     prompt_font: Option<TitleFont>,
@@ -1057,6 +1063,8 @@ impl Menu {
             donor_slot: 0,
             sacrifices: Vec::new(),
             confirm: false,
+            confirm_at: None,
+            scrolled_for: Vec::new(),
             title_font: None,
             prompt_font: None,
             fonts: Fonts::default(),
@@ -1419,7 +1427,7 @@ impl Menu {
         );
         std::thread::spawn(move || {
             let result = forge::forge(game, &data, &dir, Menu::order(key.clone(), true))
-                .map(|o| o.text);
+                .map(|o| o.done);
             let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
             s.preview = Some((key, result));
             s.preview_busy = false;
@@ -1470,11 +1478,11 @@ impl Menu {
                 Ok(o) => crate::log_event(&format!("[menú] {}", o.text)),
                 Err(e) => crate::log_event(&format!("[menú] ERROR: {e}")),
             }
-            let result = result.and_then(|o| {
-                let mut done = o.done.ok_or("forge: no result")?;
+            let result = result.map(|o| {
+                let mut done = o.done;
                 done.notes.push(close_note.to_string());
                 done.warnings.extend(backup_warning);
-                Ok(done)
+                done
             });
             let ok = result.is_ok();
             {
@@ -1919,7 +1927,7 @@ impl Menu {
         &mut self,
         ui: &Ui,
         by_handle: &HashMap<u32, &RelicView>,
-        preview: Option<&(SelectionKey, Result<String, String>)>,
+        preview: Option<&(SelectionKey, Result<forge::Done, String>)>,
         preview_busy: bool,
         forging: bool,
     ) {
@@ -2083,6 +2091,7 @@ impl Menu {
         self.section(ui, tr("Resultado", "Result"));
         self.update_preview();
         let Some(key) = self.selection_key() else {
+            self.scrolled_for.clear();
             hint(
                 ui,
                 tr(
@@ -2099,48 +2108,47 @@ impl Menu {
                 }
             }
             Some((_, Err(e))) => colored_wrapped(ui, RED, e),
-            Some((_, Ok(msg))) => {
-                // El efecto transferido se resalta en dorado.
-                let moved = self
-                    .donor
-                    .and_then(|h| by_handle.get(&h))
-                    .and_then(|d| d.effects.get(self.donor_slot));
-                // Ícono de cada efecto, por su texto (salen de la receptora o de la donante).
-                let icon_of: HashMap<&str, i32> = [self.target, self.donor]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|h| by_handle.get(&h))
-                    .flat_map(|r| {
-                        r.effects
-                            .iter()
-                            .map(String::as_str)
-                            .zip(r.effect_icons.iter().copied())
-                    })
-                    .collect();
-                let text = ui.style_color(imgui::StyleColor::Text);
-                for line in msg.lines() {
-                    match line.strip_prefix(EFFECT_LINE) {
-                        Some(e) => {
-                            let color = if Some(&e.to_string()) == moved {
-                                GOLD
-                            } else {
-                                text
-                            };
-                            self.effect_line(ui, icon_of.get(e).copied(), color, e);
-                        }
-                        None => ui.text_wrapped(line),
-                    }
+            Some((_, Ok(result))) => {
+                let icons = self.icons.as_ref();
+                relic_heading(ui, icons, result.icon, result.color, &result.name);
+                title_forges(ui, icons, &result.forges, ui.item_rect_min()[1]);
+                // El efecto transferido, en dorado.
+                for e in &result.effects {
+                    let color = if e.moved { GOLD } else { EFFECT };
+                    self.effect_line(ui, Some(e.icon), color, &e.text);
+                }
+                for note in &result.notes {
+                    hint(ui, note);
                 }
                 if forging {
                     return;
                 }
                 ui.spacing();
+                // El costo va en el mismo botón; cuánto murk hay está arriba.
+                let cost = (result.cost > 0).then(|| {
+                    trf(
+                        "{cost} de murk",
+                        "{cost} murk",
+                        &[("cost", &relic_rules::lang::number(result.cost))],
+                    )
+                });
+                let cost = cost.as_deref();
+                let width = ui.content_region_avail()[0];
                 if !self.confirm {
-                    if self.text_button(ui, "forjar", tr("Forjar", "Forge"), false) {
+                    if self.wide_button(ui, "forjar", tr("Forjar", "Forge"), cost, width) {
                         self.confirm = true;
+                        self.confirm_at = Some(std::time::Instant::now());
                         // Con teclado o mando, el cursor pasa a "Cancelar": apretar dos veces
                         // seguidas no forja.
                         self.request_focus("btn_cancelar");
+                    }
+                    // Al completar la selección, el resultado y el botón se traen a la vista. Al
+                    // cambiar solo un efecto, no: el recuadro clickeado se iría de lugar.
+                    let mut relics = vec![key.0, key.2];
+                    relics.extend(&key.4);
+                    if self.scrolled_for != relics {
+                        self.scrolled_for = relics;
+                        ui.set_scroll_here_y_with_ratio(1.0);
                     }
                 } else {
                     // Donante favorita o en uso: se avisa dónde está, antes de lo demás.
@@ -2190,15 +2198,26 @@ impl Menu {
                             ),
                         },
                     );
-                    if self.text_button(
-                        ui,
-                        "confirmar",
-                        tr("Confirmar forja", "Confirm forge"),
-                        false,
-                    ) {
+                    ui.spacing();
+                    let gap = px(10.0);
+                    let confirm_w = ((width - gap) * 0.66).round();
+                    let label = tr("Confirmar forja", "Confirm forge");
+                    let confirmed = self.wide_button(ui, "confirmar", label, cost, confirm_w);
+                    ui.same_line_with_spacing(0.0, gap);
+                    let label = tr("Cancelar", "Cancel");
+                    let cancel_w = width - gap - confirm_w;
+                    let cancelled = self.wide_button(ui, "cancelar", label, None, cancel_w);
+                    let since = self.confirm_at.map(|t| t.elapsed().as_millis());
+                    // El aviso y los botones pueden quedar debajo del borde del panel.
+                    if since.is_some_and(|ms| ms < 200) {
+                        ui.set_scroll_here_y_with_ratio(1.0);
+                    }
+                    // Los botones son grandes y "Confirmar" cae cerca de "Forjar": un doble clic
+                    // no tiene que forjar.
+                    if confirmed && since.is_none_or(|ms| ms >= 500) {
                         self.start_forge(key);
                     }
-                    if self.text_button(ui, "cancelar", tr("Cancelar", "Cancel"), true) {
+                    if cancelled {
                         self.confirm = false;
                     }
                 }
@@ -2404,6 +2423,39 @@ impl Menu {
             dl.add_text([at[0] + dx, at[1] + dy], [0.0, 0.0, 0.0, 0.25], label);
         }
         dl.add_text(at, if hovered { GOLD } else { PROMPT_TEXT }, label);
+        clicked
+    }
+
+    /// Botón grande, de ancho `w`: el texto y, si hay, un detalle al lado (el costo), centrados.
+    fn wide_button(&self, ui: &Ui, id: &str, label: &str, detail: Option<&str>, w: f32) -> bool {
+        let line = ui.text_line_height();
+        let h = line + px(24.0);
+        let [x, y] = ui.cursor_screen_pos();
+        let clicked = ui.invisible_button(format!("##btn_{id}"), [w, h]);
+        let (hovered, clicked) = self.interact(ui, &format!("btn_{id}"), clicked);
+        if hovered {
+            self.hover(&format!("btn_{id}"));
+        }
+        if clicked {
+            if id == "cancelar" {
+                crate::sound::cancel();
+            } else {
+                crate::sound::decide();
+            }
+        }
+        effect_box(ui, [x, y], [x + w, y + h], detail.is_some(), hovered);
+        let gap = px(18.0);
+        let label = fit_text(ui, label, w - px(16.0));
+        let label_w = ui.calc_text_size(&label)[0];
+        let room = w - px(16.0) - label_w - gap;
+        let detail = detail.filter(|d| ui.calc_text_size(d)[0] <= room);
+        let detail_w = detail.map_or(0.0, |d| gap + ui.calc_text_size(d)[0]);
+        let at = [x + (w - label_w - detail_w) * 0.5, y + (h - line) * 0.5];
+        let dl = ui.get_window_draw_list();
+        dl.add_text(at, if hovered { GOLD } else { SELECTED_TEXT }, &label);
+        if let Some(detail) = detail {
+            dl.add_text([at[0] + label_w + gap, at[1]], GOLD, detail);
+        }
         clicked
     }
 
@@ -3039,9 +3091,10 @@ impl Menu {
                     right -= px(18.0);
                 }
                 if r.forged_count() > 0 {
-                    right -= forge_badge_width(ui, icons, r);
+                    let forges = r.forges_text();
+                    right -= forge_badge_width(ui, icons, &forges);
                     let color = if limit { GOLD_DIM } else { GOLD };
-                    forge_badge(ui, icons, r, [right, title_y], color);
+                    forge_badge(ui, icons, &forges, [right, title_y], color);
                     right -= px(18.0);
                 }
                 for (_, dy, _, _, icon) in &effect_lines {
@@ -3089,64 +3142,25 @@ impl Menu {
         clicked
     }
 
-    /// Botones de radio con los efectos de una reliquia (y su maldición, si tiene).
-    /// `pool`: tipo de la receptora, para avisar qué efectos de la donante no pueden salir en
-    /// ella (no están en ninguna de sus tablas).
+    /// Los efectos de una reliquia (y su maldición, si tiene), cada uno en un recuadro que se
+    /// elige como las reliquias de la lista. `pool`: tipo de la receptora, para avisar qué efectos
+    /// de la donante no pueden salir en ella (no están en ninguna de sus tablas).
     fn slot_picker(&mut self, ui: &Ui, id: &str, r: &RelicView, target: bool, pool: Option<u32>) {
-        let slots = r.size.unwrap_or(0);
-        for i in 0..slots {
+        let line = ui.text_line_height();
+        // Con la versión nueva del tipo de la receptora también vale (se convierte al forjar).
+        let pool = pool.map(|p| relic_rules::newer_twin(&self.data, p).unwrap_or(p));
+        for i in 0..r.size.unwrap_or(0) {
+            let icons = self.icons.as_ref();
+            let anvil = icons.is_some_and(|i| i.has(ICON_FORGE));
+            let forged = r.forged.get(i) == Some(&true);
             let mut text = r
                 .effects
                 .get(i)
                 .cloned()
                 .unwrap_or_else(|| tr("(vacío)", "(empty)").into());
-            if r.forged.get(i) == Some(&true) {
+            if forged && !anvil {
                 text.push_str(tr("  [forjado]", "  [forged]"));
             }
-            let value = if target {
-                &mut self.target_slot
-            } else {
-                &mut self.donor_slot
-            };
-            // El texto va aparte del botón para que baje de línea si no entra (las maldiciones
-            // suelen ser largas); clickear el texto también elige el efecto.
-            let mut changed = ui.radio_button(format!("##{id}{i}"), value, i);
-            let row_min = ui.item_rect_min();
-            let (focused, activated) = self.nav_item(ui, &format!("radio_{id}{i}"));
-            let value = if target {
-                &mut self.target_slot
-            } else {
-                &mut self.donor_slot
-            };
-            if activated && *value != i {
-                *value = i;
-                changed = true;
-            }
-            ui.same_line();
-            let icon = r.effect_icons.get(i).copied();
-            if let Some(icons) = &self.icons {
-                let p = ui.cursor_screen_pos();
-                let h = ui.text_line_height();
-                if icon.is_some_and(|id| icons.draw(ui, &status_icon(id), p, [h, h])) {
-                    ui.dummy([h, h]);
-                    ui.same_line();
-                }
-            }
-            ui.text_wrapped(&text);
-            if ui.is_item_clicked() && *value != i {
-                *value = i;
-                changed = true;
-            }
-            if focused {
-                // El cursor de teclado y mando: el mismo borde que en las listas, alrededor del
-                // efecto entero.
-                let max = ui.item_rect_max();
-                let right = ui.window_pos()[0] + ui.window_content_region_max()[0];
-                glow_frame(ui, [row_min[0] - px(4.0), row_min[1] - px(2.0)], [right, max[1] + px(2.0)]);
-                self.hover(&format!("radio_{id}{i}"));
-            }
-            // Con la versión nueva del tipo de la receptora también vale (se convierte al forjar).
-            let pool = pool.map(|p| relic_rules::newer_twin(&self.data, p).unwrap_or(p));
             let fits = match (
                 pool.and_then(|p| self.data.relic_types.get(&p)),
                 r.effect_ids.get(i),
@@ -3157,19 +3171,66 @@ impl Menu {
                     .any(|&t| self.data.table_contains(t, e)),
                 _ => true,
             };
+            let [x, y] = ui.cursor_screen_pos();
+            let w = ui.content_region_avail()[0];
+            let pad = [px(10.0), px(6.0)];
+            let bullet = (line * 1.1).round();
+            let icon = r.effect_icons.get(i).map(|&e| status_icon(e));
+            let icon = icon.filter(|n| icons.is_some_and(|i| i.has(n)));
+            let text_x = x + pad[0] + icon.as_ref().map_or(0.0, |_| bullet + px(9.0));
+            // A la derecha, el yunque de los efectos forjados.
+            let mark = (line * 1.35).round();
+            let mark_w = if forged && anvil { mark + px(8.0) } else { 0.0 };
+            let room = x + w - pad[0] - mark_w - text_x;
+            let mut lines: Vec<(bool, String)> = wrap_text(ui, &text, room)
+                .into_iter()
+                .map(|l| (false, l))
+                .collect();
             if !fits {
-                colored_wrapped(
-                    ui,
-                    RED,
-                    tr(
-                        "No puede salir en la receptora: sus tablas no incluyen este efecto.",
-                        "Can't roll on the target: its tables don't include this effect.",
-                    ),
+                let warning = tr(
+                    "No puede salir en la receptora: sus tablas no incluyen este efecto.",
+                    "Can't roll on the target: its tables don't include this effect.",
                 );
+                lines.extend(wrap_text(ui, warning, room).into_iter().map(|l| (true, l)));
             }
-            if changed {
+            let step = line + px(2.0);
+            let h = pad[1] * 2.0 + line + step * lines.len().saturating_sub(1) as f32;
+            let clicked = ui.invisible_button(format!("##{id}{i}"), [w, h]);
+            let (hovered, clicked) = self.interact(ui, &format!("effect_{id}{i}"), clicked);
+            if hovered {
+                self.hover(&format!("effect_{id}{i}"));
+            }
+            let value = if target {
+                &mut self.target_slot
+            } else {
+                &mut self.donor_slot
+            };
+            if clicked && *value != i {
+                *value = i;
                 self.confirm = false;
                 crate::sound::decide();
+            }
+            let on = i == if target { self.target_slot } else { self.donor_slot };
+            effect_box(ui, [x, y], [x + w, y + h], on, hovered);
+            if let Some(icons) = self.icons.as_ref() {
+                if let Some(name) = icon {
+                    let at = [x + pad[0], y + pad[1] + (line - bullet) * 0.5];
+                    icons.draw(ui, &name, at, [bullet, bullet]);
+                }
+                if mark_w > 0.0 {
+                    let at = [x + w - pad[0] - mark, y + pad[1] + (line - mark) * 0.5];
+                    icons.draw_fit(ui, ICON_FORGE, at, [mark, mark]);
+                }
+            }
+            let color = match (forged, on) {
+                (true, _) => GOLD,
+                (false, true) => SELECTED_TEXT,
+                (false, false) => EFFECT,
+            };
+            let dl = ui.get_window_draw_list();
+            for (n, (warning, l)) in lines.iter().enumerate() {
+                let at = [text_x, y + pad[1] + step * n as f32];
+                dl.add_text(at, if *warning { RED } else { color }, l);
             }
         }
     }
@@ -3208,7 +3269,7 @@ fn points_text(r: &RelicView) -> String {
 }
 
 /// Las forjas de una reliquia: el yunque y "1/2" (o "forjada 1/2", sin íconos).
-fn forge_badge(ui: &Ui, icons: Option<&Icons>, r: &RelicView, at: [f32; 2], color: [f32; 4]) {
+fn forge_badge(ui: &Ui, icons: Option<&Icons>, forges: &str, at: [f32; 2], color: [f32; 4]) {
     let h = ui.text_line_height();
     let (icon, w) = forge_badge_icon(ui, icons);
     if let (Some(icons), true) = (icons, icon.is_none()) {
@@ -3219,7 +3280,7 @@ fn forge_badge(ui: &Ui, icons: Option<&Icons>, r: &RelicView, at: [f32; 2], colo
     if let Some(word) = icon {
         draw.add_text(at, color, word);
     }
-    draw.add_text([at[0] + w, at[1]], color, r.forges_text());
+    draw.add_text([at[0] + w, at[1]], color, forges);
 }
 
 /// La palabra que reemplaza al yunque si no hay íconos, y cuánto ocupa lo que va antes del número.
@@ -3231,8 +3292,29 @@ fn forge_badge_icon(ui: &Ui, icons: Option<&Icons>) -> (Option<&'static str>, f3
     (Some(word), ui.calc_text_size(word)[0] + px(6.0))
 }
 
-fn forge_badge_width(ui: &Ui, icons: Option<&Icons>, r: &RelicView) -> f32 {
-    forge_badge_icon(ui, icons).1 + ui.calc_text_size(r.forges_text())[0]
+fn forge_badge_width(ui: &Ui, icons: Option<&Icons>, forges: &str) -> f32 {
+    forge_badge_icon(ui, icons).1 + ui.calc_text_size(forges)[0]
+}
+
+/// Recuadro de un efecto o de un botón grande. `on`: elegido (relleno azul y borde claro);
+/// `cursor`: el mouse o el cursor de teclado y mando está encima (con brillo alrededor).
+fn effect_box(ui: &Ui, min: [f32; 2], max: [f32; 2], on: bool, cursor: bool) {
+    let (fill, border) = if on {
+        ([0.20, 0.28, 0.52, 0.55], [0.72, 0.80, 1.0, 0.90])
+    } else {
+        ([0.08, 0.10, 0.16, 0.60], [0.40, 0.46, 0.64, 0.40])
+    };
+    {
+        let dl = ui.get_window_draw_list();
+        dl.add_rect(min, max, fill).filled(true).rounding(2.0).build();
+        dl.add_rect(min, max, border)
+            .rounding(2.0)
+            .thickness(1.2)
+            .build();
+    }
+    if cursor {
+        glow_frame(ui, min, max);
+    }
 }
 
 /// Borde claro con brillo alrededor de un rectángulo, como el cursor de los menús del juego.
@@ -3263,13 +3345,18 @@ fn relic_title(ui: &Ui, icons: Option<&Icons>, r: &RelicView) -> f32 {
     relic_heading(ui, icons, r.icon, r.color, &r.name);
     let name_y = ui.item_rect_min()[1];
     if r.forged_count() > 0 {
-        ui.same_line_with_spacing(0.0, px(14.0));
-        let at = [ui.cursor_screen_pos()[0], name_y];
-        forge_badge(ui, icons, r, at, GOLD);
-        ui.set_cursor_screen_pos(at);
-        ui.dummy([forge_badge_width(ui, icons, r), ui.text_line_height()]);
+        title_forges(ui, icons, &r.forges_text(), name_y);
     }
     name_y
+}
+
+/// Las forjas al lado del nombre de una reliquia, que está a la altura `y`.
+fn title_forges(ui: &Ui, icons: Option<&Icons>, forges: &str, y: f32) {
+    ui.same_line_with_spacing(0.0, px(14.0));
+    let at = [ui.cursor_screen_pos()[0], y];
+    forge_badge(ui, icons, forges, at, GOLD);
+    ui.set_cursor_screen_pos(at);
+    ui.dummy([forge_badge_width(ui, icons, forges), ui.text_line_height()]);
 }
 
 /// Sigue en la misma línea, a la altura `y`.
@@ -3593,9 +3680,6 @@ fn load(
     views.sort_by(|a, b| a.name.cmp(&b.name).then(a.handle.cmp(&b.handle)));
     Ok((views, murk))
 }
-
-/// Prefijo de cada línea de efecto en la vista previa de `forge?` (la UI las reconoce por esto).
-pub(crate) const EFFECT_LINE: &str = "- ";
 
 /// Nombre de un efecto con su maldición, si tiene: "Fire Attack Power Up +3 (curse: ...)".
 pub(crate) fn effect_text(data: &GameData, effect: EffectId, curse: Option<EffectId>) -> String {

@@ -272,13 +272,6 @@ pub static TABLE: &[(&str, [&str; 5])] = &[
         "Целевая реликвия",
         "A receptora",
     ]),
-    ("{name} would become:{effects}\nCost: {cost} murk ({murk} -> {new_murk})\nSacrifices: {points} points\nForges: {note}", [
-        "{name}将变为：{effects}\n消耗：{cost}暗痕（{murk} -> {new_murk}）\n祭品：{points}点\n锻造次数：{note}",
-        "{name}の鍛造結果：{effects}\nコスト：マーク {cost}（{murk} -> {new_murk}）\n生贄：{points}ポイント\n鍛造回数：{note}",
-        "{name} 단조 결과:{effects}\n비용: 머크 {cost} ({murk} -> {new_murk})\n제물: {points}점\n단조 횟수: {note}",
-        "{name} станет такой:{effects}\nЦена: {cost} мрака ({murk} -> {new_murk})\nОчки за жертвы: {points}\nКовок: {note}",
-        "{name} ficaria assim:{effects}\nCusto: {cost} Trevas ({murk} -> {new_murk})\nSacrifícios: {points} pontos\nForjas: {note}",
-    ]),
     ("forging is only available with Relic Rites open (at the Roundtable)", [
         "只能在打开遗物仪式时锻造（位于圆桌厅堂）",
         "鍛造は遺物儀式を開いている間のみ可能です（円卓）",
@@ -782,6 +775,13 @@ pub static TABLE: &[(&str, [&str; 5])] = &[
         "재료 유물과 제물 {n}개가 파괴됩니다. 되돌릴 수 없습니다.",
         "Донор и жертвы ({n}) будут уничтожены. Это нельзя отменить.",
         "A doadora e os {n} sacrifícios são destruídos. Não é possível desfazer.",
+    ]),
+    ("{cost} murk", [
+        "{cost}暗痕",
+        "マーク {cost}",
+        "머크 {cost}",
+        "{cost} мрака",
+        "{cost} Trevas",
     ]),
     ("Confirm forge", [
         "确认锻造",

@@ -24,7 +24,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use relic_rules::lang::{self, tr, trf, Lang};
+use relic_rules::lang::{self, tr, Lang};
 use relic_rules::{
     plan_transfer, EffectId, GameData, Relic, TransferRequest, TypeChange,
 };
@@ -221,15 +221,18 @@ pub struct Order {
     pub dry_run: bool,
 }
 
+/// Prefijo de cada efecto en los textos de la forja (uno por línea).
+const EFFECT_LINE: &str = "- ";
+
 /// Lo que devuelve [`forge`].
 pub struct Outcome {
-    /// Todo en un texto: la vista previa del menú, el log y los comandos.
+    /// Todo en un texto, para el log y los comandos.
     pub text: String,
-    /// Los mismos datos por separado, para el mensaje del menú. `None` en la vista previa.
-    pub done: Option<Done>,
+    /// Los mismos datos por separado, para el menú.
+    pub done: Done,
 }
 
-/// Una forja hecha.
+/// Una forja hecha, o cómo quedaría (vista previa).
 #[derive(Clone)]
 pub struct Done {
     pub name: String,
@@ -374,7 +377,7 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
             .iter()
             .filter_map(|s| {
                 let text = crate::ui::effect_text(data, s.effect?, s.curse);
-                Some(format!("\n{}{text}", crate::ui::EFFECT_LINE))
+                Some(format!("\n{}{text}", EFFECT_LINE))
             })
             .collect()
     };
@@ -390,29 +393,55 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
             None => count.to_string(),
         }
     };
+    let moved = relics[0].slots.get(donor_slot - 1).and_then(|s| s.effect);
+    let kind = data.relic_types.get(&plan.new_target.item_id);
+    let mut done = Done {
+        name: relic_name.clone(),
+        color: kind.map_or(u8::MAX, |t| t.color),
+        icon: kind.map_or(-1, |t| t.icon_id),
+        effects: plan
+            .new_target
+            .slots
+            .iter()
+            .filter_map(|s| {
+                let e = s.effect?;
+                Some(DoneEffect {
+                    text: crate::ui::effect_text(data, e, s.curse),
+                    icon: data.effects.get(&e).map_or(-1, |i| i.icon_id),
+                    moved: Some(e) == moved,
+                })
+            })
+            .collect(),
+        murk,
+        new_murk,
+        cost: plan.murk_cost,
+        forges: forged_note(plan.new_target_forge_count),
+        notes: Vec::new(),
+        warnings: Vec::new(),
+    };
     if dry_run {
         let (names, cost, points, note) = (
             names(&plan.new_target),
             lang::number(plan.murk_cost),
             plan.sacrifice_points,
-            forged_note(plan.new_target_forge_count),
+            &done.forges,
         );
         let (murk, new_murk) = (lang::number(murk), lang::number(new_murk));
-        let mut text = trf(
-            "{name} quedaría así:{effects}\nCosto: {cost} de murk ({murk} -> {new_murk})\nSacrificios: {points} puntos\nForjas: {note}",
-            "{name} would become:{effects}\nCost: {cost} murk ({murk} -> {new_murk})\nSacrifices: {points} points\nForges: {note}",
-            &[
-                ("name", &relic_name),
-                ("effects", &names),
-                ("cost", &cost),
-                ("murk", &murk),
-                ("new_murk", &new_murk),
-                ("points", &points),
-                ("note", &note),
-            ],
-        );
-        text.push_str(&upgrade_note);
-        return Ok(Outcome { text, done: None });
+        // Solo para los comandos: el menú usa `done`.
+        let text = match lang::get() {
+            Lang::Es => format!(
+                "{relic_name} quedaría así:{names}\nCosto: {cost} de murk ({murk} -> {new_murk})\n\
+                 Sacrificios: {points} puntos\nForjas: {note}{upgrade_note}"
+            ),
+            _ => format!(
+                "{relic_name} would become:{names}\nCost: {cost} murk ({murk} -> {new_murk})\n\
+                 Sacrifices: {points} points\nForges: {note}{upgrade_note}"
+            ),
+        };
+        if !upgrade_note.is_empty() {
+            done.notes.push(upgrade_note.trim().to_string());
+        }
+        return Ok(Outcome { text, done });
     }
 
     // Regla 11: solo en la Roundtable, con el menú de Relic Rites abierto.
@@ -586,32 +615,6 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
         "Forja: receptora {target:08X}, efectos forjados {:?}",
         plan.new_target_forged
     ));
-    let moved = relics[0].slots.get(donor_slot - 1).and_then(|s| s.effect);
-    let kind = data.relic_types.get(&plan.new_target.item_id);
-    let mut done = Done {
-        name: relic_name.clone(),
-        color: kind.map_or(u8::MAX, |t| t.color),
-        icon: kind.map_or(-1, |t| t.icon_id),
-        effects: plan
-            .new_target
-            .slots
-            .iter()
-            .filter_map(|s| {
-                let e = s.effect?;
-                Some(DoneEffect {
-                    text: crate::ui::effect_text(data, e, s.curse),
-                    icon: data.effects.get(&e).map_or(-1, |i| i.icon_id),
-                    moved: Some(e) == moved,
-                })
-            })
-            .collect(),
-        murk,
-        new_murk,
-        cost: plan.murk_cost,
-        forges: forged_note(plan.new_target_forge_count),
-        notes: Vec::new(),
-        warnings: Vec::new(),
-    };
     for (note, warning) in [
         (&upgrade_note, false),
         (&cleared_note, cleared_failed),
@@ -640,7 +643,7 @@ pub fn forge(game: Game, data: &GameData, dll_dir: &Path, order: Order) -> Resul
     };
     Ok(Outcome {
         text,
-        done: Some(done),
+        done,
     })
 }
 

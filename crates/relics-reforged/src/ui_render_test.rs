@@ -248,7 +248,7 @@ fn pantallas() {
     ];
 
     type Setup = fn(&mut Menu, &[RelicView]);
-    let screens: [(&str, Lang, [usize; 2], Setup); 11] = [
+    let screens: [(&str, Lang, [usize; 2], Setup); 14] = [
         ("lista", Lang::En, [1920, 1080], |_, _| {}),
         ("donantes", Lang::En, [1920, 1080], |m, r| {
             m.target = r
@@ -287,7 +287,7 @@ fn pantallas() {
         ("condicion_grupo", Lang::En, [1920, 1080], |m, _| {
             m.entered = Some(1)
         }),
-        ("confirmar_es", Lang::Es, [1920, 1080], |m, r| {
+        ("resultado_es", Lang::Es, [1920, 1080], |m, r| {
             m.show_filters = false;
             m.picking = None;
             let all = || r.iter().filter(|r| r.size == Some(3) && !r.deep);
@@ -298,17 +298,42 @@ fn pantallas() {
                 .map(|r| r.handle);
             let free = all().filter(|r| !r.locked() && r.handle != target);
             m.sacrifices = free.take(3).map(|r| r.handle).collect();
-            m.confirm = true;
-            let text = "Grand Luminous Scene quedaría así:\n- Dormant Power Helps Discover Curved \
-                        Greatswords\n- HP Restoration upon Claw Attacks\n- Endurance +3\n\
-                        Costo: 7.000 de murk (87.000 -> 80.000)\nSacrificios: 9 puntos\n\
-                        Forjas: 2/2";
+            m.confirm = false;
+            let (t, d) = (r.iter().find(|r| r.handle == target).unwrap(), m.donor.unwrap());
+            let d = r.iter().find(|r| r.handle == d).unwrap();
+            let done = forge::Done {
+                name: t.name.clone(),
+                color: t.color,
+                icon: t.icon,
+                effects: (0..3)
+                    .map(|i| (if i == 0 { d } else { t }, i))
+                    .map(|(r, i)| forge::DoneEffect {
+                        text: r.effects[i].clone(),
+                        icon: r.effect_icons[i],
+                        moved: i == 0,
+                    })
+                    .collect(),
+                murk: 87_000,
+                new_murk: 80_000,
+                cost: 7_000,
+                forges: "2/2".into(),
+                notes: Vec::new(),
+                warnings: Vec::new(),
+            };
             let key = m.selection_key().unwrap();
-            m.shared().preview = Some((key, Ok(text.into())));
+            m.shared().preview = Some((key, Ok(done)));
+        }),
+        ("confirmar_es", Lang::Es, [1920, 1080], |m, _| {
+            m.confirm = true;
+            m.confirm_at = Some(std::time::Instant::now());
+        }),
+        ("confirmar_ru_720", Lang::Ru, [1280, 720], |_, _| {}),
+        ("sin_iconos_forja", Lang::En, [1920, 1080], |m, _| {
+            m.confirm = false;
+            m.icons = None;
         }),
         ("sin_iconos", Lang::En, [1920, 1080], |m, _| {
             m.reset_selection();
-            m.icons = None;
         }),
     ];
     for (name, language, [w, h], setup) in screens {
