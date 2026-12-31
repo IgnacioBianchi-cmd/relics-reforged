@@ -445,7 +445,7 @@ pub static TABLE: &[(&str, [&str; 5])] = &[
         "入手順",
         "입수 순",
         "по находке",
-        "encontradas",
+        "ordem encontrada",
     ]),
     ("name", [
         "名称",

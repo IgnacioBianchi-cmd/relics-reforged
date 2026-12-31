@@ -345,6 +345,15 @@ Relevado en Nexus (Seamless Co-op, ME3 Manager, Storm Control, Boss Arena, FPS U
   - `/menu/01_common_h.tpf.dcx` (~70 MB, 224 MB descomprimido): TPF con los atlas en DDS BC7 (DXGI 98). `/menu/01_common_h.sblytbnd.dcx`: BND4 con XML (`<SubTexture name x y width height>`) que ubican cada ícono. Los íconos de efectos están en `SB_StatusIcon_0`, los de reliquias en `SB_ItemIcon_0..2` y las teclas en `SB_KeyTop_0` (`KG_Key_F7`, `KG_Key_Esc`).
 - La DLL arma un atlas propio de 2048 de ancho con los íconos que usa (unos 180, ~2,5 s en un hilo aparte al arrancar) y lo sube a la GPU con `RenderContext::load_texture` en `before_render`. Si falla, el menú sigue sin íconos.
 
+#### Marcas e íconos de la lista y el filtro (2026-12-31)
+
+- Las marcas entre corchetes de la lista pasan a ser las del juego, sobre la imagen de la reliquia (todas en `01_common_h`): favorita `MENU_MenuIcon_40037`, equipada `40112`, en un recipiente `40394` (si está equipada, gana esa). Un preset no tiene marca en el juego: va escrito. El detalle ("in use: ...") aparece en la fila resaltada; en las donantes, en rojo.
+- Forjas: yunque `40913` y "hechas/máximo". Al llegar al límite, la reliquia se ve apagada en la lista de receptoras.
+- Encabezado: `40402` (filtro) y `40404` (orden). Filtro: rombos `40480` rojo, `40481` azul, `40482` verde, `40483` amarillo (con mucho margen transparente). Tamaño y tipo no tienen ícono: se usa la imagen de una reliquia azul de cada uno.
+- El filtro va en columnas, y el cursor de teclado y mando se mueve por filas (`nav_step`, según la posición de cada elemento en el cuadro anterior).
+- Sin íconos (si falla la carga) vuelven las marcas escritas.
+- `ui_render_test.rs` dibuja el menú real en `target/ui/*.ppm` sin abrir el juego: `cargo test --release -p relics-reforged pantallas -- --ignored`. No reproduce el fondo del juego ni el mando.
+
 ### Dónde está el cursor de Relic Rites ✔ (2026-11-05)
 
 - La barra de controles de abajo cambia según el cursor; el botón "F7 :Forge relics" va justo después de "M:All Presets":

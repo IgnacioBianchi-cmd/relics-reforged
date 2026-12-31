@@ -133,6 +133,12 @@ pub struct Game {
 }
 
 impl Game {
+    /// Sin juego: para los tests que no leen su memoria.
+    #[cfg(test)]
+    pub fn detached() -> Self {
+        Game { base: 0 }
+    }
+
     /// Devuelve `Err(timestamp)` si el ejecutable no es la versión soportada.
     pub fn attach(base: usize) -> Result<Self, Option<u32>> {
         match pe_info(base) {

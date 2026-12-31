@@ -21,7 +21,7 @@ use nr_assets::IconAtlas;
 
 use crate::fonts::Fonts;
 use crate::forge::{self, Order};
-use crate::game::{is_favorite, Game};
+use crate::game::{is_favorite, Game, RefPlace};
 
 /// La tecla y el botón que abren la forja, para el log.
 pub fn toggle_key_name() -> String {
@@ -43,11 +43,19 @@ const RED: [f32; 4] = [1.0, 0.45, 0.4, 1.0];
 const GOLD: [f32; 4] = [0.95, 0.8, 0.45, 1.0];
 /// Texto de los efectos en las listas: más apagado que los nombres.
 const EFFECT: [f32; 4] = [0.72, 0.71, 0.66, 1.0];
+/// Lo mismo, apagado: una reliquia que no se puede elegir.
+const EFFECT_DIM: [f32; 4] = [0.46, 0.46, 0.44, 1.0];
+const GOLD_DIM: [f32; 4] = [0.58, 0.50, 0.32, 1.0];
 
 /// Arranca el overlay en un hilo propio.
 pub fn start(module: usize, game: Game, data: Arc<GameData>, data_dir: PathBuf) {
     let pending: Arc<Mutex<Option<IconAtlas>>> = Arc::default();
-    load_icons(&data, pending.clone());
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+    {
+        load_icons(&data, pending.clone(), dir);
+    }
     std::thread::spawn(move || {
         let mut menu = Menu::new(game, data, data_dir);
         menu.pending_icons = pending;
@@ -68,6 +76,24 @@ pub fn start(module: usize, game: Game, data: Arc<GameData>, data_dir: PathBuf) 
 const PANEL_BG: &str = "MENU_In_bg_05";
 const PANEL_LINE: &str = "MENU_In_Line_02";
 const SEP_LINE: &str = "MENU_In_Line_00";
+
+// Íconos con los que el juego marca lo mismo en Relic Rites.
+/// Favorita: esquina de arriba a la derecha de la reliquia.
+const ICON_FAVORITE: &str = "MENU_MenuIcon_40037";
+/// Equipada, o en un recipiente: esquina de arriba a la izquierda.
+const ICON_EQUIPPED: &str = "MENU_MenuIcon_40112";
+const ICON_VESSEL: &str = "MENU_MenuIcon_40394";
+const ICON_FILTER: &str = "MENU_MenuIcon_40402";
+const ICON_SORT: &str = "MENU_MenuIcon_40404";
+/// Forjas: el yunque del juego (Relic Rites no lo usa).
+const ICON_FORGE: &str = "MENU_MenuIcon_40913";
+/// Rombos de color, en el orden de `relicColor`: rojo, azul, amarillo, verde.
+const ICON_COLORS: [&str; 4] = [
+    "MENU_MenuIcon_40480",
+    "MENU_MenuIcon_40481",
+    "MENU_MenuIcon_40483",
+    "MENU_MenuIcon_40482",
+];
 
 /// Un control propio: la tecla (con su glifo del atlas del juego) y el botón del mando (su glifo
 /// sale de [`pad::glyph`], de Xbox o de PlayStation según el mando).
@@ -139,7 +165,11 @@ fn item_icon(id: i32) -> String {
 
 /// Saca del juego instalado los íconos de efectos y reliquias (y el de la tecla F7), en un hilo
 /// aparte: tarda unos segundos y lee ~70 MB. Mientras tanto, el menú se dibuja sin íconos.
-fn load_icons(data: &GameData, out: Arc<Mutex<Option<IconAtlas>>>) {
+fn load_icons(
+    data: &GameData,
+    out: Arc<Mutex<Option<IconAtlas>>>,
+    game_dir: PathBuf,
+) -> std::thread::JoinHandle<()> {
     let mut wanted: Vec<String> = data
         .effects
         .values()
@@ -152,6 +182,19 @@ fn load_icons(data: &GameData, out: Arc<Mutex<Option<IconAtlas>>>) {
                 .map(|t| item_icon(t.icon_id)),
         )
         .chain([PANEL_BG, PANEL_LINE, SEP_LINE].map(String::from))
+        .chain(
+            [
+                ICON_FAVORITE,
+                ICON_EQUIPPED,
+                ICON_VESSEL,
+                ICON_FILTER,
+                ICON_SORT,
+                ICON_FORGE,
+            ]
+            .into_iter()
+            .chain(ICON_COLORS)
+            .map(String::from),
+        )
         .chain(
             CONTROLS
                 .iter()
@@ -170,12 +213,6 @@ fn load_icons(data: &GameData, out: Arc<Mutex<Option<IconAtlas>>>) {
     wanted.sort();
     wanted.dedup();
     std::thread::spawn(move || {
-        let Some(game_dir) = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(PathBuf::from))
-        else {
-            return;
-        };
         let start = std::time::Instant::now();
         match nr_assets::load_menu_icons(&game_dir, &wanted) {
             Ok(atlas) => {
@@ -193,7 +230,7 @@ fn load_icons(data: &GameData, out: Arc<Mutex<Option<IconAtlas>>>) {
                 "Íconos: no pude leerlos del juego ({e}); el menú sigue sin íconos"
             )),
         }
-    });
+    })
 }
 
 /// El atlas de íconos ya subido a la GPU.
@@ -216,6 +253,15 @@ impl Icons {
             .uv_max([(x + w) as f32 / aw, (y + h) as f32 / ah])
             .build();
         true
+    }
+
+    /// Como [`draw`](Self::draw), sin deformarlo: centrado y lo más grande que entre.
+    fn draw_fit(&self, ui: &Ui, name: &str, min: [f32; 2], size: [f32; 2]) -> bool {
+        let aspect = self.aspect(name);
+        let w = size[0].min(size[1] * aspect);
+        let h = w / aspect;
+        let at = [min[0] + (size[0] - w) * 0.5, min[1] + (size[1] - h) * 0.5];
+        self.draw(ui, name, at, [w, h])
     }
 
     fn has(&self, name: &str) -> bool {
@@ -258,6 +304,9 @@ struct RelicView {
     /// Dónde está en uso (equipada, preset, recipiente), sin contar si es favorita. Como donante
     /// sí sirve, con un aviso: la forja la saca de esos lugares.
     in_use: Option<String>,
+    /// La marca del juego para ese uso ([`ICON_EQUIPPED`] o [`ICON_VESSEL`]). `None` si no está en
+    /// uso o si solo está en un preset, que el juego no marca.
+    use_icon: Option<&'static str>,
     /// No se pudo leer dónde está en uso: tampoco sirve como donante (no se la podría sacar).
     unverified: bool,
     /// Orden en que se encontró (el del inventario del juego); `u32::MAX` si no se sabe.
@@ -271,18 +320,28 @@ impl RelicView {
         self.favorite || self.in_use.is_some()
     }
 
-    /// Etiqueta de la lista: favorita y en uso por separado (una favorita no está "en uso").
-    fn lock_tag(&self) -> Option<String> {
+    /// Lo que va escrito al lado del nombre. Con íconos, la favorita y el uso ya están marcados
+    /// sobre la imagen: el detalle ("en uso: preset ...") va solo en la fila resaltada, o siempre
+    /// si el juego no tiene una marca para eso.
+    fn lock_tag(&self, marked: bool, highlighted: bool) -> Option<String> {
         let fav = tr("favorita", "favorite");
         let use_ = tr("en uso", "in use");
-        match (self.favorite, &self.in_use) {
+        let favorite = self.favorite && !marked;
+        let places = self
+            .in_use
+            .as_ref()
+            .filter(|_| !marked || highlighted || self.use_icon.is_none());
+        match (favorite, places) {
             (false, None) => None,
-            (true, None) => Some(format!("[{fav}]")),
-            (false, Some(p)) => Some(format!("[{use_}: {p}]")),
-            (true, Some(p)) => Some(format!("[{fav} · {use_}: {p}]")),
+            (true, None) => Some(fav.to_string()),
+            (false, Some(p)) => Some(format!("{use_}: {p}")),
+            (true, Some(p)) => Some(format!("{fav} · {use_}: {p}")),
         }
     }
 }
+
+/// Una línea de efecto de la lista: sangría, altura dentro de la fila, color, texto e ícono.
+type EffectLine = (f32, f32, [f32; 4], String, Option<i32>);
 
 /// Qué lista muestra `relic_list`: cambia las etiquetas de cada reliquia.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -305,14 +364,22 @@ impl RelicView {
         self.forge_count
     }
 
+    fn forge_limit(&self) -> Option<usize> {
+        crate::config::get().rules.forge_limit_for(self.size?)
+    }
+
     /// Ya no se puede forjar como receptora (sí sirve como donante o sacrificio).
     fn at_forge_limit(&self) -> bool {
-        self.size.is_some_and(|n| {
-            crate::config::get()
-                .rules
-                .forge_limit_for(n)
-                .is_some_and(|limit| self.forge_count >= limit)
-        })
+        self.forge_limit()
+            .is_some_and(|limit| self.forge_count >= limit)
+    }
+
+    /// Forjas hechas y máximo: "1/2" (o "1", sin límite).
+    fn forges_text(&self) -> String {
+        match self.forge_limit() {
+            Some(limit) => format!("{}/{limit}", self.forge_count),
+            None => self.forge_count.to_string(),
+        }
     }
 }
 
@@ -381,10 +448,16 @@ fn key_prompt(
     icons: Option<&Icons>,
     key_icon: &str,
     key: &str,
+    label_icon: Option<&str>,
     label: &str,
     s: f32,
 ) -> bool {
-    let label = format!(":{label}");
+    // Con ícono, como el filtro y el orden del juego: la tecla, el ícono y el texto, sin ":".
+    let label_icon = label_icon.filter(|n| icons.is_some_and(|i| i.has(n)));
+    let label = match label_icon {
+        Some(_) => label.to_string(),
+        None => format!(":{label}"),
+    };
     let key_size = ui.calc_text_size(key);
     let label_size = ui.calc_text_size(&label);
     let glyph = icons.filter(|i| i.has(key_icon));
@@ -395,7 +468,8 @@ fn key_prompt(
         Some(i) => box_h * i.aspect(key_icon),
         None => (key_size[0] + 12.0 * s).max(box_h),
     };
-    let gap = 3.0 * s;
+    let icon_w = if label_icon.is_some() { box_h } else { 0.0 };
+    let gap = 3.0 * s + icon_w + if label_icon.is_some() { 5.0 * s } else { 0.0 };
     let p = ui.cursor_screen_pos();
     let clicked = ui.invisible_button(
         format!("##prompt_{key}"),
@@ -421,6 +495,9 @@ fn key_prompt(
             p[1] + (box_h - key_size[1]) * 0.5,
         ];
         texts.push((key_at, key));
+    }
+    if let (Some(icons), Some(name)) = (icons, label_icon) {
+        icons.draw_fit(ui, name, [p[0] + box_w + 3.0 * s, p[1]], [icon_w, box_h]);
     }
     let draw = ui.get_window_draw_list();
     for (at, t) in texts {
@@ -499,6 +576,7 @@ fn draw_hint(
                 icons,
                 ctrl_toggle(),
                 pad_mode,
+                None,
                 tr("Forjar reliquias", "Forge relics"),
                 s,
             );
@@ -523,6 +601,7 @@ fn control_prompt(
     icons: Option<&Icons>,
     c: &Control,
     pad_mode: Option<pad::Kind>,
+    label_icon: Option<&str>,
     label: &str,
     s: f32,
 ) -> bool {
@@ -530,7 +609,22 @@ fn control_prompt(
         Some(kind) => pad::glyph(c.pad, kind),
         None => (c.glyph, c.key_name),
     };
-    key_prompt(ui, icons, glyph, name, label, s)
+    key_prompt(ui, icons, glyph, name, label_icon, label, s)
+}
+
+/// El texto, recortado con "..." si no entra en `width`.
+fn fit_text(ui: &Ui, text: &str, width: f32) -> String {
+    if ui.calc_text_size(text)[0] <= width {
+        return text.to_string();
+    }
+    let mut out = text.to_string();
+    while out.pop().is_some() {
+        let cut = format!("{}...", out.trim_end());
+        if ui.calc_text_size(&cut)[0] <= width {
+            return cut;
+        }
+    }
+    String::new()
 }
 
 /// Parte un texto en líneas que entren en `width` (corta por palabras).
@@ -645,6 +739,24 @@ struct Filters {
     kinds: [bool; 2],
 }
 
+/// Ícono de una casilla del filtro. Medidas en alturas de línea: el tamaño con que se dibuja y el
+/// ancho que ocupa (los rombos del juego tienen mucho margen transparente alrededor).
+struct RowIcon {
+    name: String,
+    draw: f32,
+    slot: f32,
+}
+
+impl RowIcon {
+    fn new(name: impl Into<String>, draw: f32, slot: f32) -> Self {
+        RowIcon {
+            name: name.into(),
+            draw,
+            slot,
+        }
+    }
+}
+
 /// Qué se clickeó en una fila de [`Menu::check_row`].
 #[derive(Clone, Copy, PartialEq)]
 enum RowClick {
@@ -710,7 +822,7 @@ enum SortBy {
 impl SortBy {
     fn label(self) -> &'static str {
         match self {
-            SortBy::Found => tr("encontradas", "order found"),
+            SortBy::Found => tr("por hallazgo", "order found"),
             SortBy::Name => tr("nombre", "name"),
             SortBy::Color => tr("color", "color"),
             SortBy::Size => tr("tamaño", "size"),
@@ -751,6 +863,9 @@ struct Nav {
     /// Elementos que se dibujaron en cada panel en el frame anterior y en el actual.
     counts: [usize; 2],
     seen: [usize; 2],
+    /// Esquina de cada uno, para moverse entre los que están en una misma fila.
+    at: [Vec<[f32; 2]>; 2],
+    at_seen: [Vec<[f32; 2]>; 2],
     /// Panel que se está dibujando.
     drawing: usize,
     /// Qué muestra cada panel: si cambia (otra lista, otro grupo), el cursor vuelve arriba.
@@ -762,6 +877,31 @@ struct Nav {
     push_right: bool,
     /// El elemento con este id toma el cursor cuando se dibuja.
     focus_request: Option<String>,
+}
+
+/// A dónde va el cursor desde `i`: `row` cambia de fila (al más cercano en horizontal) y `col` se
+/// mueve dentro de la fila. `None` si no hay nada en esa dirección.
+fn nav_step(at: &[[f32; 2]], i: usize, row: i32, col: i32) -> Option<usize> {
+    let from = *at.get(i)?;
+    let step = |j: usize, d: i32| j.checked_add_signed(d as isize).filter(|&j| j < at.len());
+    let same = |j: usize, y: f32| (at[j][1] - y).abs() < 2.0;
+    if col != 0 {
+        return step(i, col).filter(|&j| same(j, from[1]));
+    }
+    // El primero de la fila de al lado, y de esa fila el más cercano.
+    let mut j = step(i, row)?;
+    while same(j, from[1]) {
+        j = step(j, row)?;
+    }
+    let y = at[j][1];
+    let mut best = j;
+    while let Some(next) = step(j, row).filter(|&n| same(n, y)) {
+        j = next;
+        if (at[j][0] - from[0]).abs() < (at[best][0] - from[0]).abs() {
+            best = j;
+        }
+    }
+    Some(best)
 }
 
 /// Direcciones del cursor: arriba, abajo, izquierda, derecha.
@@ -1004,7 +1144,20 @@ impl Menu {
     }
 
     fn prompt(&self, ui: &Ui, c: &Control, label: &str, s: f32) -> bool {
-        control_prompt(ui, self.icons.as_ref(), c, self.pad_mode, label, s)
+        control_prompt(ui, self.icons.as_ref(), c, self.pad_mode, None, label, s)
+    }
+
+    /// Un control con un ícono del juego antes del texto.
+    fn icon_prompt(&self, ui: &Ui, c: &Control, icon: &str, label: &str) -> bool {
+        control_prompt(
+            ui,
+            self.icons.as_ref(),
+            c,
+            self.pad_mode,
+            Some(icon),
+            label,
+            px(1.0),
+        )
     }
 
     /// Al empezar el frame de la forja: mueve el cursor con flechas, D-pad o stick izquierdo
@@ -1044,6 +1197,7 @@ impl Menu {
         let mut n = self.nav();
         n.counts = n.seen;
         n.seen = [0, 0];
+        n.at = std::mem::take(&mut n.at_seen);
         n.moved = false;
         n.activate = false;
         n.push_right = false;
@@ -1062,23 +1216,25 @@ impl Menu {
         }
         let p = n.panel;
         let [up, down, left, right] = dirs;
-        if up && n.index[p] > 0 {
-            n.index[p] -= 1;
-            n.moved = true;
-        }
-        if down && n.index[p] + 1 < n.counts[p] {
-            n.index[p] += 1;
-            n.moved = true;
-        }
-        if left && p == 1 && n.counts[0] > 0 {
-            n.panel = 0;
-            n.moved = true;
-        }
-        if right {
-            if p == 0 && n.counts[1] > 0 {
-                n.panel = 1;
+        for (pressed, row) in [(up, -1), (down, 1)] {
+            if let Some(i) = nav_step(&n.at[p], n.index[p], row, 0).filter(|_| pressed) {
+                n.index[p] = i;
                 n.moved = true;
-            } else if p == 1 {
+            }
+        }
+        // Izquierda y derecha: primero dentro de la fila; en la punta, al otro panel.
+        for (pressed, col) in [(left, -1), (right, 1)] {
+            if !pressed {
+                continue;
+            }
+            let other = if col < 0 { 0 } else { 1 };
+            if let Some(i) = nav_step(&n.at[p], n.index[p], 0, col) {
+                n.index[p] = i;
+                n.moved = true;
+            } else if p != other && n.counts[other] > 0 {
+                n.panel = other;
+                n.moved = true;
+            } else if p == 1 && col > 0 {
                 n.push_right = true;
             }
         }
@@ -1115,6 +1271,7 @@ impl Menu {
         let p = n.drawing;
         let i = n.seen[p];
         n.seen[p] += 1;
+        n.at_seen[p].push(ui.item_rect_min());
         if n.focus_request.as_deref() == Some(id) {
             n.focus_request = None;
             n.panel = p;
@@ -1600,16 +1757,20 @@ impl Menu {
             0 => tr("Filtrar", "Filter").to_string(),
             n => format!("{} ({n})", tr("Filtrar", "Filter")),
         };
-        let sort_label = format!("{}: {}", tr("Ordenar", "Sort"), self.sort.label());
+        // Como en el juego: con el ícono, solo el criterio.
+        let sort_label = match self.icons.as_ref().is_some_and(|i| i.has(ICON_SORT)) {
+            true => self.sort.label().to_string(),
+            false => format!("{}: {}", tr("Ordenar", "Sort"), self.sort.label()),
+        };
         let (mut open, mut next, mut clear_search) = (false, false, false);
         if !self.filter.is_empty() && !self.show_filters {
             ui.same_line_with_spacing(0.0, px(12.0));
             clear_search |= self.prompt(ui, &CTRL_CLEAR_SEARCH, tr("Borrar", "Clear"), px(1.0));
         }
         ui.same_line_with_spacing(0.0, 20.0);
-        open |= self.prompt(ui, &CTRL_FILTER, &filter_label, px(1.0));
+        open |= self.icon_prompt(ui, &CTRL_FILTER, ICON_FILTER, &filter_label);
         ui.same_line_with_spacing(0.0, 20.0);
-        next |= self.prompt(ui, &CTRL_SORT, &sort_label, px(1.0));
+        next |= self.icon_prompt(ui, &CTRL_SORT, ICON_SORT, &sort_label);
         if open {
             if self.show_filters {
                 crate::sound::cancel();
@@ -1762,8 +1923,9 @@ impl Menu {
                 ),
             ),
             Some(t) => {
-                relic_title(ui, self.icons.as_ref(), t);
-                if self.text_button(ui, "receptora", tr("Cambiar", "Change"), true) {
+                let y = relic_title(ui, self.icons.as_ref(), t);
+                same_line_at(ui, px(14.0), y - px(2.0));
+                if self.text_button(ui, "receptora", tr("Cambiar", "Change"), false) {
                     self.reset_selection();
                     return;
                 }
@@ -1792,7 +1954,14 @@ impl Menu {
             ),
             (Some(t), Some(d)) => {
                 let target_item = by_handle.get(&t).map(|t| t.item_id);
-                relic_title(ui, self.icons.as_ref(), d);
+                let y = relic_title(ui, self.icons.as_ref(), d);
+                same_line_at(ui, px(14.0), y - px(2.0));
+                if self.text_button(ui, "donante", tr("Cambiar", "Change"), false) {
+                    self.donor = None;
+                    self.sacrifices.clear();
+                    self.confirm = false;
+                    return;
+                }
                 let notice = match (d.favorite, &d.in_use) {
                     (true, Some(why)) => Some(trf(
                         "Favorita. En uso: {why}. Si forjas, se destruye y se saca de ahí.",
@@ -1815,12 +1984,6 @@ impl Menu {
                 };
                 if let Some(notice) = notice {
                     colored_wrapped(ui, GOLD, &notice);
-                }
-                if self.text_button(ui, "donante", tr("Cambiar", "Change"), true) {
-                    self.donor = None;
-                    self.sacrifices.clear();
-                    self.confirm = false;
-                    return;
                 }
                 hint(
                     ui,
@@ -1885,14 +2048,15 @@ impl Menu {
         let mut remove = None;
         for &h in &self.sacrifices {
             if let Some(r) = by_handle.get(&h) {
-                relic_title(ui, self.icons.as_ref(), r);
-                ui.same_line_with_spacing(0.0, 10.0);
-                ui.text_colored(POINTS, format!("[{}]", points_text(r)));
+                let y = relic_title(ui, self.icons.as_ref(), r);
+                same_line_at(ui, px(14.0), y);
+                ui.text_colored(POINTS, points_text(r));
+                same_line_at(ui, px(14.0), y - px(2.0));
                 if self.text_button(
                     ui,
                     &format!("sacrificio{h:X}"),
                     tr("Quitar", "Remove"),
-                    true,
+                    false,
                 ) {
                     remove = Some(h);
                 }
@@ -2240,14 +2404,53 @@ impl Menu {
         ui: &Ui,
         id: &str,
         on: bool,
-        icon: Option<String>,
+        icon: Option<RowIcon>,
         text: &str,
         arrow: bool,
+    ) -> RowClick {
+        let w = ui.content_region_avail()[0];
+        self.check_cell(ui, id, on, icon, text, arrow, w)
+    }
+
+    /// Casillas en columnas. Devuelve cuál se clickeó.
+    fn check_grid(
+        &self,
+        ui: &Ui,
+        id: &str,
+        cols: usize,
+        on: &[bool],
+        items: Vec<(&str, RowIcon)>,
+    ) -> Option<usize> {
+        let gap = px(8.0);
+        let w = (ui.content_region_avail()[0] - gap * (cols - 1) as f32) / cols as f32;
+        let mut clicked = None;
+        for (i, (text, icon)) in items.into_iter().enumerate() {
+            if i % cols != 0 {
+                ui.same_line_with_spacing(0.0, gap);
+            }
+            let id = format!("{id}{i}");
+            if self.check_cell(ui, &id, on[i], Some(icon), text, false, w) == RowClick::Toggle {
+                clicked = Some(i);
+            }
+        }
+        clicked
+    }
+
+    /// [`check_row`](Self::check_row) de ancho `w`.
+    #[allow(clippy::too_many_arguments)]
+    fn check_cell(
+        &self,
+        ui: &Ui,
+        id: &str,
+        on: bool,
+        icon: Option<RowIcon>,
+        text: &str,
+        arrow: bool,
+        w: f32,
     ) -> RowClick {
         let line = ui.text_line_height();
         let h = line + px(16.0);
         let [x, y] = ui.cursor_screen_pos();
-        let w = ui.content_region_avail()[0];
         let clicked = ui.invisible_button(format!("##{id}"), [w, h]);
         let (focused, activated) = self.nav_item(ui, &format!("row_{id}"));
         let hovered = if self.nav().active {
@@ -2300,14 +2503,16 @@ impl Menu {
             }
         }
         let mut tx = bx + b + px(12.0);
-        if let (Some(icons), Some(name)) = (self.icons.as_ref(), icon) {
-            let size = (line * 1.25).round();
-            if icons.draw(ui, &name, [tx, y + (h - size) * 0.5], [size, size]) {
-                tx += size + px(10.0);
+        if let (Some(icons), Some(icon)) = (self.icons.as_ref(), icon) {
+            let (size, slot) = ((line * icon.draw).round(), (line * icon.slot).round());
+            let at = [tx + (slot - size) * 0.5, y + (h - size) * 0.5];
+            if icons.draw_fit(ui, &icon.name, at, [size, size]) {
+                tx += slot + px(10.0);
             }
         }
+        let text = fit_text(ui, text, x + w - tx);
         let dl = ui.get_window_draw_list();
-        dl.add_text([tx, y + (h - line) * 0.5], [0.86, 0.86, 0.84, 1.0], text);
+        dl.add_text([tx, y + (h - line) * 0.5], [0.86, 0.86, 0.84, 1.0], &text);
         if arrow {
             dl.add_text(
                 [x + w - 30.0, y + (h - line) * 0.5],
@@ -2389,15 +2594,7 @@ impl Menu {
             let label = self.cond_label(cond);
             let lx = x + 10.0 + ui.calc_text_size(&head)[0] + 30.0;
             let room = (x + w - 10.0 - lx).max(40.0);
-            let shown = wrap_text(ui, &label, room)
-                .into_iter()
-                .next()
-                .unwrap_or_default();
-            let shown = if shown.len() < label.len() {
-                format!("{shown}...")
-            } else {
-                shown
-            };
+            let shown = fit_text(ui, &label, room);
             dl.add_text([lx, ty], [0.92, 0.92, 0.90, 1.0], &shown);
         }
         clicked
@@ -2454,7 +2651,10 @@ impl Menu {
             };
             let family_row = |this: &mut Menu, fam: &relic_rules::FilterFamily| {
                 let on = this.filters.effects[k].contains(&EffectCond::Family(fam.id));
-                let icon = this.family_icon.get(&fam.id).map(|&i| status_icon(i));
+                let icon = this
+                    .family_icon
+                    .get(&fam.id)
+                    .map(|&i| RowIcon::new(status_icon(i), 1.25, 1.25));
                 let id = format!("f{}", fam.id);
                 if this.check_row(ui, &id, on, icon, &fam.name, false) == RowClick::Toggle {
                     toggle(&mut this.filters.effects[k], EffectCond::Family(fam.id));
@@ -2535,7 +2735,7 @@ impl Menu {
             ui,
             "fav",
             f.favorites,
-            None,
+            Some(RowIcon::new(ICON_FAVORITE, 1.3, 1.3)),
             tr("Favoritas", "Favorites"),
             false,
         ) == RowClick::Toggle
@@ -2549,12 +2749,13 @@ impl Menu {
             tr("Amarilla", "Yellow"),
             tr("Verde", "Green"),
         ];
-        for (i, name) in colors.iter().enumerate() {
-            if self.check_row(ui, &format!("c{i}"), f.colors[i], None, name, false)
-                == RowClick::Toggle
-            {
-                self.filters.colors[i] = !self.filters.colors[i];
-            }
+        let items = colors
+            .into_iter()
+            .zip(ICON_COLORS)
+            .map(|(name, icon)| (name, RowIcon::new(icon, 2.2, 0.8)))
+            .collect();
+        if let Some(i) = self.check_grid(ui, "c", 4, &f.colors, items) {
+            self.filters.colors[i] = !self.filters.colors[i];
         }
         self.band_header(ui, tr("Tamaño", "Size"));
         let sizes = [
@@ -2562,25 +2763,41 @@ impl Menu {
             tr("Mediana", "Medium"),
             tr("Grande", "Large"),
         ];
-        for (i, name) in sizes.iter().enumerate() {
-            if self.check_row(ui, &format!("s{i}"), f.sizes[i], None, name, false)
-                == RowClick::Toggle
-            {
-                self.filters.sizes[i] = !self.filters.sizes[i];
-            }
+        // El juego no tiene un ícono de tamaño: una reliquia de cada uno.
+        let items = sizes
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (name, self.sample_icon(false, i + 1)))
+            .collect();
+        if let Some(i) = self.check_grid(ui, "s", 3, &f.sizes, items) {
+            self.filters.sizes[i] = !self.filters.sizes[i];
         }
         self.band_header(ui, tr("Tipo", "Type"));
         let kinds = [
             tr("Reliquia", "Relic"),
             tr("Reliquia de las profundidades", "Depths Relic"),
         ];
-        for (i, name) in kinds.iter().enumerate() {
-            if self.check_row(ui, &format!("t{i}"), f.kinds[i], None, name, false)
-                == RowClick::Toggle
-            {
-                self.filters.kinds[i] = !self.filters.kinds[i];
-            }
+        let items = kinds
+            .into_iter()
+            .zip([false, true])
+            .map(|(name, deep)| (name, self.sample_icon(deep, 3)))
+            .collect();
+        if let Some(i) = self.check_grid(ui, "t", 2, &f.kinds, items) {
+            self.filters.kinds[i] = !self.filters.kinds[i];
         }
+    }
+
+    /// La imagen de una reliquia de ese tipo y tamaño (azul), para el filtro.
+    fn sample_icon(&self, deep: bool, size: usize) -> RowIcon {
+        let icon = self
+            .data
+            .relic_types
+            .iter()
+            .filter(|(_, t)| t.color == 1 && t.icon_id >= 0)
+            .filter(|(&id, _)| relic_kind(&self.data, id) == RelicKind::Random { deep, size })
+            .min_by_key(|(&id, _)| id)
+            .map_or(-1, |(_, t)| t.icon_id);
+        RowIcon::new(item_icon(icon), 1.7, 1.35)
     }
 
     /// Panel al estilo de Relic Rites: fondo oscuro difuminado y la línea blanca con brillo
@@ -2698,39 +2915,40 @@ impl Menu {
                 // si es Deep, como en el juego) y el ícono de cada efecto antes del texto.
                 let icons = self.icons.as_ref();
                 let relic_icon = icons.filter(|i| i.has(&item_icon(r.icon)));
-                let pic = if relic_icon.is_some() { 60.0 } else { 0.0 };
-                let name_x = if relic_icon.is_some() {
-                    x + pic + px(8.0)
+                // Con las marcas del juego sobre la imagen no hacen falta las etiquetas.
+                let marked = relic_icon.is_some_and(|i| i.has(ICON_FAVORITE) && i.has(ICON_FORGE));
+                let pic = if relic_icon.is_some() { px(84.0) } else { 0.0 };
+                let bullet = (line * 1.1).round();
+                let (name_x, effect_x) = if relic_icon.is_some() {
+                    let name_x = x + px(6.0) + pic + px(14.0);
+                    (name_x, name_x + bullet + px(9.0))
                 } else {
-                    x + px(20.0)
+                    (x + px(20.0), x + px(32.0))
                 };
-                let effect_x = if relic_icon.is_some() {
-                    name_x + line + px(6.0)
-                } else {
-                    x + px(32.0)
-                };
-                let wrap_w = (x + width - effect_x - px(6.0)).max(px(80.0));
-                // (sangría, color, texto, ícono del efecto en su primera línea)
-                let mut effect_lines: Vec<(f32, [f32; 4], String, Option<i32>)> = Vec::new();
+                let wrap_w = (x + width - effect_x - px(10.0)).max(px(80.0));
+                // Ya no se puede elegir como receptora: se ve apagada.
+                let limit = kind == ListKind::Targets && r.at_forge_limit();
+                let mut effect_lines: Vec<EffectLine> = Vec::new();
+                let mut dy = px(6.0) + line + px(8.0);
                 for (i, e) in r.effects.iter().enumerate() {
-                    let color = if r.forged.get(i) == Some(&true) {
-                        GOLD
-                    } else {
-                        EFFECT
+                    let color = match r.forged.get(i) == Some(&true) {
+                        true if limit => GOLD_DIM,
+                        true => GOLD,
+                        false if limit => EFFECT_DIM,
+                        false => EFFECT,
                     };
                     for (j, l) in wrap_text(ui, e, wrap_w).into_iter().enumerate() {
-                        // Las continuaciones van un poco más adentro.
+                        // Las continuaciones van un poco más adentro y pegadas a su efecto.
+                        if j > 0 {
+                            dy -= px(5.0);
+                        }
                         let indent = if j == 0 { 0.0 } else { px(14.0) };
-                        let icon = if j == 0 {
-                            r.effect_icons.get(i).copied()
-                        } else {
-                            None
-                        };
-                        effect_lines.push((indent, color, l, icon));
+                        let icon = r.effect_icons.get(i).copied().filter(|_| j == 0);
+                        effect_lines.push((indent, dy, color, l, icon));
+                        dy += line + px(6.0);
                     }
                 }
-                let lines = 1 + effect_lines.len().max(1);
-                let row_h = (line * lines as f32 + px(6.0)).max(pic + px(4.0));
+                let row_h = (dy + px(2.0)).max(pic + px(12.0));
                 // Sin el relleno azul de ImGui: elegida = borde claro con brillo, como el cursor
                 // de Relic Rites; al pasar el mouse, un relleno tenue.
                 let is_selected = selected.contains(&r.handle);
@@ -2768,53 +2986,89 @@ impl Menu {
                     glow_frame(ui, [x, y], [x + width, y + row_h]);
                 }
                 if let Some(i) = relic_icon {
+                    let min = [x + px(6.0), y + (row_h - pic) * 0.5];
+                    let max = [min[0] + pic, min[1] + pic];
+                    {
+                        // El casillero de la grilla de Relic Rites.
+                        let dl = ui.get_window_draw_list();
+                        dl.add_rect(min, max, [0.04, 0.06, 0.13, 0.80])
+                            .filled(true)
+                            .build();
+                        dl.add_rect(min, max, [0.40, 0.46, 0.64, 0.35]).build();
+                    }
+                    let inset = px(5.0);
                     i.draw(
                         ui,
                         &item_icon(r.icon),
-                        [x, y + (row_h - pic) * 0.5],
-                        [pic, pic],
+                        [min[0] + inset, min[1] + inset],
+                        [pic - inset * 2.0, pic - inset * 2.0],
                     );
+                    let mark = px(25.0);
+                    if let Some(name) = r.use_icon {
+                        i.draw_fit(ui, name, min, [mark, mark]);
+                    }
+                    if r.favorite {
+                        i.draw_fit(ui, ICON_FAVORITE, [max[0] - mark, min[1]], [mark, mark]);
+                    }
                 } else {
-                    color_mark(ui, [x + 4.0, y + 3.0 + line * 0.5], r.color);
+                    color_mark(ui, [x + 4.0, y + px(6.0) + line * 0.5], r.color);
                 }
-                let y = y + px(3.0);
-                for (i, (.., icon)) in effect_lines.iter().enumerate() {
+                // Derecha: puntos como sacrificio y forjas hechas.
+                let title_y = y + px(6.0);
+                let mut right = x + width - px(10.0);
+                if kind == ListKind::Sacrifices {
+                    let points = points_text(r);
+                    right -= ui.calc_text_size(&points)[0];
+                    ui.get_window_draw_list()
+                        .add_text([right, title_y], POINTS, &points);
+                    right -= px(18.0);
+                }
+                if r.forged_count() > 0 {
+                    right -= forge_badge_width(ui, icons, r);
+                    let color = if limit { GOLD_DIM } else { GOLD };
+                    forge_badge(ui, icons, r, [right, title_y], color);
+                    right -= px(18.0);
+                }
+                for (_, dy, _, _, icon) in &effect_lines {
                     if let (Some(icons), Some(id)) = (icons, icon) {
-                        let at = [name_x, y + line * (i + 1) as f32];
-                        icons.draw(ui, &status_icon(*id), at, [line, line]);
+                        let at = [name_x, y + dy + (line - bullet) * 0.5];
+                        icons.draw(ui, &status_icon(*id), at, [bullet, bullet]);
+                    }
+                }
+                let name = fit_text(ui, &r.name, right - name_x);
+                let mut tag_x = name_x + ui.calc_text_size(&name)[0] + px(16.0);
+                let highlighted = row_hovered || is_selected;
+                let mut tags: Vec<([f32; 4], String)> = Vec::new();
+                if limit && (highlighted || !marked) {
+                    let text = tr("límite de forjas", "forge limit reached");
+                    tags.push((RED, text.to_string()));
+                }
+                // Dónde está en uso: en las donantes es un aviso (forjar la saca de ahí).
+                if kind != ListKind::Sacrifices {
+                    if let Some(tag) = r.lock_tag(marked, highlighted) {
+                        let warn = kind == ListKind::Donors && r.in_use.is_some();
+                        tags.push((if warn { RED } else { PROMPT_TEXT }, tag));
                     }
                 }
                 let draw = ui.get_window_draw_list();
-                draw.add_text([name_x, y], text, &r.name);
-                let mut tag_x = name_x + ui.calc_text_size(&r.name)[0] + px(14.0);
-                if kind == ListKind::Sacrifices {
-                    let tag = format!("[{}]", points_text(r));
-                    draw.add_text([tag_x, y], POINTS, &tag);
-                    tag_x += ui.calc_text_size(&tag)[0] + px(10.0);
+                let name_color = if limit { EFFECT_DIM } else { text };
+                draw.add_text([name_x, title_y], name_color, &name);
+                for (color, tag) in tags {
+                    let tag = fit_text(ui, &tag, right - tag_x);
+                    draw.add_text([tag_x, title_y], color, &tag);
+                    tag_x += ui.calc_text_size(&tag)[0] + px(14.0);
                 }
-                if r.forged_count() > 0 {
-                    let tag = format!("[{} {}]", tr("forjada", "forged"), r.forged_count());
-                    draw.add_text([tag_x, y], GOLD, &tag);
-                    tag_x += ui.calc_text_size(&tag)[0] + px(10.0);
+                for (indent, dy, color, l, _) in &effect_lines {
+                    draw.add_text([effect_x + indent, y + dy], *color, l);
                 }
-                // En la lista de receptoras: si ya llegó al límite de forjas.
-                if kind == ListKind::Targets && r.at_forge_limit() {
-                    let tag = format!("[{}]", tr("límite de forjas", "forge limit reached"));
-                    draw.add_text([tag_x, y], RED, &tag);
-                    tag_x += ui.calc_text_size(&tag)[0] + px(10.0);
-                }
-                // Dónde está en uso: informativo en las receptoras; en las donantes avisa que
-                // forjar la saca de ahí.
-                if kind != ListKind::Sacrifices {
-                    if let Some(tag) = r.lock_tag() {
-                        // Solo favorita: dato, no advertencia.
-                        let color = if r.in_use.is_some() { RED } else { PROMPT_TEXT };
-                        draw.add_text([tag_x, y], color, &tag);
-                    }
-                }
-                for (i, (indent, color, l, _)) in effect_lines.iter().enumerate() {
-                    draw.add_text([effect_x + indent, y + line * (i + 1) as f32], *color, l);
-                }
+                // Separación entre reliquias.
+                let line_y = y + row_h + px(3.0);
+                draw.add_line(
+                    [name_x, line_y],
+                    [x + width, line_y],
+                    [0.55, 0.62, 0.85, 0.12],
+                )
+                .build();
             }
         });
         clicked
@@ -2938,6 +3192,34 @@ fn points_text(r: &RelicView) -> String {
     }
 }
 
+/// Las forjas de una reliquia: el yunque y "1/2" (o "forjada 1/2", sin íconos).
+fn forge_badge(ui: &Ui, icons: Option<&Icons>, r: &RelicView, at: [f32; 2], color: [f32; 4]) {
+    let h = ui.text_line_height();
+    let (icon, w) = forge_badge_icon(ui, icons);
+    if let (Some(icons), true) = (icons, icon.is_none()) {
+        let s = (h * 1.35).round();
+        icons.draw_fit(ui, ICON_FORGE, [at[0], at[1] + (h - s) * 0.5], [s, s]);
+    }
+    let draw = ui.get_window_draw_list();
+    if let Some(word) = icon {
+        draw.add_text(at, color, word);
+    }
+    draw.add_text([at[0] + w, at[1]], color, r.forges_text());
+}
+
+/// La palabra que reemplaza al yunque si no hay íconos, y cuánto ocupa lo que va antes del número.
+fn forge_badge_icon(ui: &Ui, icons: Option<&Icons>) -> (Option<&'static str>, f32) {
+    if icons.is_some_and(|i| i.has(ICON_FORGE)) {
+        return (None, (ui.text_line_height() * 1.35).round() + px(6.0));
+    }
+    let word = tr("forjada", "forged");
+    (Some(word), ui.calc_text_size(word)[0] + px(6.0))
+}
+
+fn forge_badge_width(ui: &Ui, icons: Option<&Icons>, r: &RelicView) -> f32 {
+    forge_badge_icon(ui, icons).1 + ui.calc_text_size(r.forges_text())[0]
+}
+
 /// Borde claro con brillo alrededor de un rectángulo, como el cursor de los menús del juego.
 fn glow_frame(ui: &Ui, min: [f32; 2], max: [f32; 2]) {
     let dl = ui.get_window_draw_list();
@@ -2961,15 +3243,24 @@ fn glow_frame(ui: &Ui, min: [f32; 2], max: [f32; 2]) {
 }
 
 /// Ícono (o marca de color, si no hay íconos) y nombre de una reliquia, con sus forjas si tiene.
-fn relic_title(ui: &Ui, icons: Option<&Icons>, r: &RelicView) {
+/// Devuelve la altura del nombre, para alinear lo que va al lado ([`same_line_at`]).
+fn relic_title(ui: &Ui, icons: Option<&Icons>, r: &RelicView) -> f32 {
     relic_heading(ui, icons, r.icon, r.color, &r.name);
+    let name_y = ui.item_rect_min()[1];
     if r.forged_count() > 0 {
-        ui.same_line();
-        ui.text_colored(
-            GOLD,
-            format!("[{} {}]", tr("forjada", "forged"), r.forged_count()),
-        );
+        ui.same_line_with_spacing(0.0, px(14.0));
+        let at = [ui.cursor_screen_pos()[0], name_y];
+        forge_badge(ui, icons, r, at, GOLD);
+        ui.set_cursor_screen_pos(at);
+        ui.dummy([forge_badge_width(ui, icons, r), ui.text_line_height()]);
     }
+    name_y
+}
+
+/// Sigue en la misma línea, a la altura `y`.
+fn same_line_at(ui: &Ui, spacing: f32, y: f32) {
+    ui.same_line_with_spacing(0.0, spacing);
+    ui.set_cursor_screen_pos([ui.cursor_screen_pos()[0], y]);
 }
 
 /// Ícono (o marca de color, si no hay) y nombre de una reliquia.
@@ -3181,11 +3472,21 @@ fn load(
         .into());
     }
     let mut locks: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut marks: HashMap<u32, &'static str> = HashMap::new();
     let unverified = match game.relic_reference_list() {
         Ok(refs) => {
             for r in refs {
                 // Sin el ID interno: "vessel", no "vessel 0xBB9".
                 let place = r.place.label();
+                match r.place {
+                    RefPlace::Equipped(_) => {
+                        marks.insert(r.handle, ICON_EQUIPPED);
+                    }
+                    RefPlace::Vessel(_) => {
+                        marks.entry(r.handle).or_insert(ICON_VESSEL);
+                    }
+                    RefPlace::Preset(..) => {}
+                }
                 let places = locks.entry(r.handle).or_default();
                 if !places.contains(&place) {
                     places.push(place);
@@ -3267,6 +3568,7 @@ fn load(
                 effect_icons,
                 families,
                 in_use: locks.get(&r.handle).map(|p| p.join(", ")),
+                use_icon: marks.get(&r.handle).copied(),
                 unverified,
                 order: order.get(&r.handle).copied().unwrap_or(u32::MAX),
                 favorite: favorites.contains(&r.handle),
@@ -3351,3 +3653,7 @@ fn apply_theme(style: &mut imgui::Style) {
     style.item_spacing = [8.0, 6.0];
     style.window_title_align = [0.5, 0.5];
 }
+
+#[cfg(test)]
+#[path = "ui_render_test.rs"]
+mod render_test;

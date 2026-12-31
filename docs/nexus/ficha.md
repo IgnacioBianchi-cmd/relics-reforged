@@ -67,8 +67,8 @@ Nexus usa la primera como portada; formato 16:9, sin el contador de FPS de arrib
 
 1. **Portada:** la forja con la vista previa completa (receptora, donante, 3 sacrificios y el resultado con el efecto en dorado).
 2. Ritos de reliquias con "F7: Forge relics" en la barra de abajo (cómo se abre).
-3. La lista de reliquias con íconos y marcas ("[forged 1]", "[in use: favorite]").
-4. El filtro con una condición de efecto abierta.
+3. La lista de reliquias con las marcas del juego (favorita, equipada, en un recipiente) y el yunque con las forjas.
+4. El filtro, con algún color o tamaño marcado y una condición de efecto abierta.
 5. Antes y después: la reliquia en Relic Rites antes y después de forjar.
 6. Opcional: el menú con los botones del mando.
 
