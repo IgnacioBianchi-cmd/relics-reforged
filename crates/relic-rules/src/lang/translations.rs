@@ -874,6 +874,13 @@ pub static TABLE: &[(&str, [&str; 5])] = &[
         "Избранное",
         "Favoritos",
     ]),
+    ("Non-favorites", [
+        "非喜爱",
+        "お気に入り以外",
+        "즐겨찾기 제외",
+        "Не избранное",
+        "Não favoritos",
+    ]),
     ("Characteristics", [
         "特色",
         "特色",

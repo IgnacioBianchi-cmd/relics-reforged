@@ -730,7 +730,8 @@ struct Filters {
     /// familias de efectos: la reliquia cumple la condición si tiene algún efecto de alguno; tiene
     /// que cumplir todas las condiciones que no están vacías.
     effects: [Vec<EffectCond>; 3],
-    favorites: bool,
+    /// Favorita, no favorita (para ocultar las favoritas).
+    favorites: [bool; 2],
     /// Por `relicColor`: rojo (Burning), azul (Drizzly), amarillo (Luminous), verde (Tranquil).
     colors: [bool; 4],
     /// Chica, mediana, grande.
@@ -745,6 +746,8 @@ struct RowIcon {
     name: String,
     draw: f32,
     slot: f32,
+    /// Tachado: lo contrario de lo que muestra.
+    struck: bool,
 }
 
 impl RowIcon {
@@ -753,6 +756,14 @@ impl RowIcon {
             name: name.into(),
             draw,
             slot,
+            struck: false,
+        }
+    }
+
+    fn struck(self) -> Self {
+        RowIcon {
+            struck: true,
+            ..self
         }
     }
 }
@@ -785,7 +796,7 @@ impl Filters {
     fn active(&self) -> usize {
         let on = |v: &[bool]| v.iter().filter(|b| **b).count();
         self.effects.iter().filter(|c| !c.is_empty()).count()
-            + self.favorites as usize
+            + on(&self.favorites)
             + on(&self.colors)
             + on(&self.sizes)
             + on(&self.kinds)
@@ -803,7 +814,7 @@ impl Filters {
                 })
         };
         self.effects.iter().all(meets)
-            && (!self.favorites || r.favorite)
+            && passes(&self.favorites, Some(!r.favorite as usize))
             && passes(&self.colors, Some(r.color as usize))
             && passes(&self.sizes, r.size.map(|n| n.wrapping_sub(1)))
             && passes(&self.kinds, Some(r.deep as usize))
@@ -2507,6 +2518,13 @@ impl Menu {
             let (size, slot) = ((line * icon.draw).round(), (line * icon.slot).round());
             let at = [tx + (slot - size) * 0.5, y + (h - size) * 0.5];
             if icons.draw_fit(ui, &icon.name, at, [size, size]) {
+                if icon.struck {
+                    let (a, b) = (size * 0.12, size * 0.88);
+                    ui.get_window_draw_list()
+                        .add_line([at[0] + a, at[1] + b], [at[0] + b, at[1] + a], RED)
+                        .thickness(px(2.0))
+                        .build();
+                }
                 tx += slot + px(10.0);
             }
         }
@@ -2731,16 +2749,13 @@ impl Menu {
         }
         ui.dummy([0.0, px(6.0)]);
         let f = self.filters.clone();
-        if self.check_row(
-            ui,
-            "fav",
-            f.favorites,
-            Some(RowIcon::new(ICON_FAVORITE, 1.3, 1.3)),
-            tr("Favoritas", "Favorites"),
-            false,
-        ) == RowClick::Toggle
-        {
-            self.filters.favorites = !self.filters.favorites;
+        let icon = || RowIcon::new(ICON_FAVORITE, 1.3, 1.3);
+        let items = vec![
+            (tr("Favoritas", "Favorites"), icon()),
+            (tr("No favoritas", "Non-favorites"), icon().struck()),
+        ];
+        if let Some(i) = self.check_grid(ui, "fav", 2, &f.favorites, items) {
+            self.filters.favorites[i] = !self.filters.favorites[i];
         }
         self.band_header(ui, tr("Características", "Characteristics"));
         let colors = [

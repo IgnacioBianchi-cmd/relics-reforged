@@ -269,7 +269,7 @@ fn pantallas() {
             m.show_filters = true;
             m.filters.colors[0] = true;
             m.filters.sizes[2] = true;
-            m.filters.favorites = true;
+            m.filters.favorites = [false, true];
         }),
         ("filtro_ru", Lang::Ru, [1920, 1080], |m, _| {
             m.filter = "a".into()
@@ -348,6 +348,44 @@ fn pantallas() {
         }
     }
     lang::set(Lang::En);
+}
+
+#[test]
+fn filtro_de_favoritas() {
+    let relic = |favorite| RelicView {
+        handle: 1,
+        item_id: 0,
+        effect_ids: Vec::new(),
+        name: String::new(),
+        size: None,
+        deep: false,
+        color: 0,
+        icon: -1,
+        effects: Vec::new(),
+        effect_icons: Vec::new(),
+        families: Vec::new(),
+        forged: Vec::new(),
+        forge_count: 0,
+        in_use: None,
+        use_icon: None,
+        unverified: false,
+        order: 0,
+        favorite,
+    };
+    // (casillas, pasa una favorita, pasa una que no lo es)
+    for (favorites, yes, no) in [
+        ([false, false], true, true),
+        ([true, false], true, false),
+        ([false, true], false, true),
+        ([true, true], true, true),
+    ] {
+        let f = Filters {
+            favorites,
+            ..Filters::default()
+        };
+        assert_eq!(f.accepts(&relic(true), &HashMap::new()), yes, "{favorites:?}");
+        assert_eq!(f.accepts(&relic(false), &HashMap::new()), no, "{favorites:?}");
+    }
 }
 
 #[test]

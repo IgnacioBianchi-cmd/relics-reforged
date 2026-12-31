@@ -350,6 +350,7 @@ Relevado en Nexus (Seamless Co-op, ME3 Manager, Storm Control, Boss Arena, FPS U
 - Las marcas entre corchetes de la lista pasan a ser las del juego, sobre la imagen de la reliquia (todas en `01_common_h`): favorita `MENU_MenuIcon_40037`, equipada `40112`, en un recipiente `40394` (si está equipada, gana esa). Un preset no tiene marca en el juego: va escrito. El detalle ("in use: ...") aparece en la fila resaltada; en las donantes, en rojo.
 - Forjas: yunque `40913` y "hechas/máximo". Al llegar al límite, la reliquia se ve apagada en la lista de receptoras.
 - Encabezado: `40402` (filtro) y `40404` (orden). Filtro: rombos `40480` rojo, `40481` azul, `40482` verde, `40483` amarillo (con mucho margen transparente). Tamaño y tipo no tienen ícono: se usa la imagen de una reliquia azul de cada uno.
+- "Favorites" y "Non-favorites" son dos casillas de un mismo grupo: la segunda sirve para ocultar las favoritas (el juego solo tiene la primera).
 - El filtro va en columnas, y el cursor de teclado y mando se mueve por filas (`nav_step`, según la posición de cada elemento en el cuadro anterior).
 - Sin íconos (si falla la carga) vuelven las marcas escritas.
 - `ui_render_test.rs` dibuja el menú real en `target/ui/*.ppm` sin abrir el juego: `cargo test --release -p relics-reforged pantallas -- --ignored`. No reproduce el fondo del juego ni el mando.
