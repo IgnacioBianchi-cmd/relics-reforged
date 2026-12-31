@@ -6,6 +6,9 @@
 /data/save/
 /data/ce/
 
+# Volcados de crashes del juego (tools/crashes.py; pueden tener datos personales)
+/data/crashes/
+
 # Datos del juego exportados de Smithbox (propiedad de FromSoftware; no se redistribuyen)
 /data/export/
 
